@@ -141,7 +141,7 @@ class VisualTests(unittest.TestCase):
                 self.assertLess(dx, 0.06, f"{node_id} x offset {dx:.3f}")
                 self.assertLess(dy, 0.06, f"{node_id} y offset {dy:.3f}")
             browser.close()
-        print("CAMERA", offsets)
+        self.assertTrue(offsets, "camera offsets were not measured")
 
     def test_step_caption_and_glow(self):
         from playwright.sync_api import sync_playwright
@@ -179,8 +179,6 @@ class VisualTests(unittest.TestCase):
     def test_default_render_has_sidecar_and_no_burn(self):
         import inspect
 
-        from PIL import Image, ImageChops
-
         self.assertIs(inspect.signature(self.server.demo_render_project).parameters["burn_subtitles"].default, False)
         result = asyncio.run(
             self.server.demo_render_project(project_id=self.project_id, async_mode=False, transition_type="none")
@@ -206,8 +204,7 @@ class VisualTests(unittest.TestCase):
             capture_output=True,
         )
         mean = _mean_diff(preview, frame, 0.70)
-        print("BOTTOM_DIFF", round(mean, 3))
-        self.assertLess(mean, 18, "burned captions changed the bottom of the frame")
+        self.assertLess(mean, 18, f"burned captions changed the bottom of the frame (mean diff {mean:.3f})")
 
     def test_burned_caption_stays_in_the_bottom_strip(self):
         from PIL import Image
@@ -240,9 +237,8 @@ class VisualTests(unittest.TestCase):
         ys = [point[1] for point in points]
         box_height = (max(ys) - min(ys) + 1) / height
         box_top = min(ys) / height
-        print("CAPTION", round(box_height, 3), round(box_top, 3))
-        self.assertLessEqual(box_height, 0.12)
-        self.assertGreaterEqual(box_top, 0.78)
+        self.assertLessEqual(box_height, 0.12, f"caption height {box_height:.3f}")
+        self.assertGreaterEqual(box_top, 0.78, f"caption top {box_top:.3f}")
 
     def test_long_labels_fit_and_clear_the_edge(self):
         spec = {
@@ -285,7 +281,6 @@ class VisualTests(unittest.TestCase):
         finally:
             self._close_flow(page)
         limit = 10 * (measured["height"] / 1080)
-        print("LABEL_FIT", measured["nodes"], "EDGE_DIST", round(measured["dist"], 2), "LIMIT", round(limit, 2))
         cards = []
         for node in measured["nodes"]:
             cards.append(node["card"])
@@ -319,13 +314,98 @@ class VisualTests(unittest.TestCase):
                       return {id: node.id, x: box.x, y: box.y, w: box.width, h: box.height};
                     })"""
                 )
-                print("OVERVIEW", round(timestamp, 2), boxes)
-                for box in boxes:
-                    self.assertGreaterEqual(box["x"], -2, box["id"])
-                    self.assertGreaterEqual(box["y"], -2, box["id"])
-                    self.assertLessEqual(box["x"] + box["w"], 1282, box["id"])
-                    self.assertLessEqual(box["y"] + box["h"], 722, box["id"])
+                self._assert_overview(boxes, 1280, 720)
             browser.close()
+
+    def test_three_node_gaps_fill_and_clear_chips(self):
+        spec = {
+            "layout": "left_to_right",
+            "nodes": [
+                {"id": "client", "label": "Web Client", "icon": "browser"},
+                {"id": "api", "label": "API Gateway", "icon": "gateway"},
+                {"id": "db", "label": "PostgreSQL", "icon": "database"},
+            ],
+            "edges": [
+                {"id": "e1", "from": "client", "to": "api", "label": "HTTPS", "packets": 2},
+                {"id": "e2", "from": "api", "to": "db", "label": "SQL", "packets": 1},
+            ],
+            "steps": [
+                {"at": {"time_sec": 0.2}, "activate": ["client"], "reveal_edges": ["e1"], "camera": "client", "caption": "Place order"},
+                {"at": {"time_sec": 2.2}, "activate": ["db"], "reveal_edges": ["e2"], "camera": "db", "caption": "Stored"},
+            ],
+        }
+        self._assert_flow_gaps_and_chips(spec)
+
+    def test_four_node_gaps_fill_and_clear_chips(self):
+        from examples.build_sample_demo import FLOW as SAMPLE_FLOW
+
+        self._assert_flow_gaps_and_chips(
+            SAMPLE_FLOW,
+            narration_script="A user clicks Place Order. The gateway forwards the request. The order service stores the row.",
+        )
+
+    def _assert_flow_gaps_and_chips(self, spec: dict, narration_script: str | None = None) -> None:
+        page = self._open_flow(spec, 6.0, narration_script=narration_script)
+        try:
+            page.evaluate("(t) => window.seekTo(t)", 0.4)
+            page.wait_for_function("() => window.__ready === true")
+            measured = page.evaluate(
+                """() => {
+                  const cards = DATA.nodes.map((node) => {
+                    const box = document.querySelector("#node-" + node.id + " .node-card").getBoundingClientRect();
+                    const label = document.querySelector("#node-" + node.id + " .node-label").getBoundingClientRect();
+                    return {id: node.id, x: box.x, y: box.y, w: box.width, h: box.height, labelH: label.height};
+                  });
+                  const chips = Array.from(document.querySelectorAll(".edge-chip rect")).map((rect) => {
+                    const box = rect.getBoundingClientRect();
+                    return {x: box.x, y: box.y, w: box.width, h: box.height};
+                  });
+                  return {cards, chips};
+                }"""
+            )
+        finally:
+            self._close_flow(page)
+        self._assert_overview(measured["cards"], 1280, 720)
+        for card in measured["cards"]:
+            self.assertGreaterEqual(card["labelH"] / 720, 0.022, card["id"])
+        for chip in measured["chips"]:
+            for card in measured["cards"]:
+                self.assertFalse(_intersects(chip, card), f"chip overlaps {card['id']}")
+
+    def test_output_folder_keeps_only_deliverables(self):
+        created = self.server.demo_create_project(
+            name="Clean Out", theme="saas-dark", aspect_ratio="16:9", fps=24, resolution="1280x720"
+        )
+        project_id = _json_block(created)["project_id"]
+        added = self.server.demo_add_title_scene(
+            project_id=project_id, title="Clean output", narration_script="Hello there.", style="intro"
+        )
+        self.assertTrue(added.startswith("✅"), added)
+        result = asyncio.run(
+            self.server.demo_render_project(project_id=project_id, async_mode=False, transition_type="none")
+        )
+        self.assertIn("Render finished", result, result)
+        payload = _json_block(result)
+        out = Path(payload["mp4"]).parent
+        names = sorted(path.name for path in out.iterdir() if path.is_file())
+        expect = sorted([Path(payload["mp4"]).name, Path(payload["srt"]).name])
+        self.assertEqual(names, expect, names)
+        work = Path(self.server._store.load(project_id).folder) / "scenes" / "_compose"
+        leftover = [path.name for path in work.rglob("*")] if work.exists() else []
+        self.assertEqual(leftover, [], leftover)
+
+    def _assert_overview(self, boxes, width, height) -> None:
+        for box in boxes:
+            self.assertGreaterEqual(box["x"], -2, box["id"])
+            self.assertGreaterEqual(box["y"], -2, box["id"])
+            self.assertLessEqual(box["x"] + box["w"], width + 2, box["id"])
+            self.assertLessEqual(box["y"] + box["h"], height + 2, box["id"])
+        span = max(box["x"] + box["w"] for box in boxes) - min(box["x"] for box in boxes)
+        self.assertGreaterEqual(span / width, 0.70, f"diagram span {span:.1f}")
+        ordered = sorted(boxes, key=lambda box: box["x"])
+        for left, right in zip(ordered, ordered[1:]):
+            gap = right["x"] - (left["x"] + left["w"])
+            self.assertGreaterEqual(gap / width, 0.12, f"{left['id']} to {right['id']} gap {gap:.1f}")
 
     def test_static_camera_stays_identity(self):
         spec = json.loads(json.dumps(FLOW))
@@ -339,17 +419,19 @@ class VisualTests(unittest.TestCase):
                 transforms.append(page.evaluate("() => document.getElementById('camera').getAttribute('transform')"))
         finally:
             self._close_flow(page)
-        print("STATIC", transforms)
         for transform in transforms:
             self.assertEqual(transform, "translate(0 0) scale(1)")
 
-    def _open_flow(self, spec: dict, duration: float):
+    def _open_flow(self, spec: dict, duration: float, narration_script: str | None = None):
         from playwright.sync_api import sync_playwright
 
         from flow_renderer import render_flow_html
 
         added = self.server.demo_add_flow_diagram_scene(
-            project_id=self.project_id, title="Measured", flow_spec=json.dumps(spec)
+            project_id=self.project_id,
+            title="Measured",
+            flow_spec=json.dumps(spec),
+            narration_script=narration_script,
         )
         self.assertTrue(added.startswith("✅"), added)
         scene_id = added.split("scene_id: ")[1].splitlines()[0].strip()
@@ -370,6 +452,15 @@ class VisualTests(unittest.TestCase):
         page.context.browser.close()
         if driver:
             driver.stop()
+
+
+def _intersects(left: dict, right: dict) -> bool:
+    return (
+        left["x"] < right["x"] + right["w"]
+        and left["x"] + left["w"] > right["x"]
+        and left["y"] < right["y"] + right["h"]
+        and left["y"] + left["h"] > right["y"]
+    )
 
 
 def _mean_diff(left: Path, right: Path, top_frac: float) -> float:

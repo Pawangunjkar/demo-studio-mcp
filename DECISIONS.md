@@ -2,6 +2,12 @@
 
 Deviations from the build spec, and v1 → v2 translations. Newest notes are at the top of each section.
 
+## Spacing pass
+
+- Rank gaps are computed in the page from the frame: at least 12% of the frame, wide enough for the edge-label chip, and at most 28% unless the chip is wider. The row then spreads toward 80% of the frame.
+- The overview zoom can go above 1, clamped to 0.5–1.6, so a short diagram fills the frame. Close-up zoom is that overview zoom times 1.25–1.5.
+- Composition files are written under `scenes/_compose/<render_id>/` and deleted after the mp4 and srt are in `out/`. A failed compose keeps that folder and names it in the error.
+
 ## Polish pass
 
 - Card width is measured in the page after `document.fonts.ready`, before `window.__ready`. Python still places ranks; the page replaces widths and spreads columns with a 60px gap at 1080p.

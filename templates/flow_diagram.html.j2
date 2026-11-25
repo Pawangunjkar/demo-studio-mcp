@@ -14,7 +14,7 @@
   .edge { fill: none; stroke: var(--accent); stroke-width: 3; }
   .edge-label { fill: var(--text); font-size: {{ [14, (height * 0.017)|round]|max }}px; }
   .edge-chip-bg { fill: var(--bg); fill-opacity: 0.85; }
-  .packet { fill: var(--primary); }
+  .packet { fill: var(--primary); filter: drop-shadow(0 0 8px var(--primary)); }
   #caption {
     position: absolute; left: 50%; top: 3.2%; transform: translateX(-50%);
     max-width: 70%; text-align: center; color: var(--text); background: var(--card);
@@ -76,10 +76,10 @@
       el.textContent = line;
       return el.getComputedTextLength();
     }
-    function fitLabel(el, raw) {
+    function fitLabel(el, raw, typeScale) {
       const maxW = DATA.width * 0.3;
       const floor = DATA.height * 0.019;
-      let size = Math.max(22, Math.round(DATA.height * 0.024));
+      let size = Math.max(22, Math.round(DATA.height * 0.024)) * (typeScale || 1);
       el.style.fontSize = size + "px";
       let lines = [raw];
       if (lineWidth(el, raw) > maxW && raw.indexOf(" ") >= 0) {
@@ -116,9 +116,43 @@
       }
       return width;
     }
+    function chipSpan(edge) {
+      const text = document.getElementById("label-" + edge.id);
+      if (!text || !edge.label) return 0;
+      return text.getComputedTextLength() + 12 * scaleOf();
+    }
+    function gapsFor(sizes, chipMins, axisSize) {
+      const count = sizes.length - 1;
+      if (count <= 0) return [];
+      const cards = sizes.reduce((sum, value) => sum + value, 0);
+      const minFloor = axisSize * 0.12;
+      const maxGap = axisSize * 0.28;
+      const desired = (axisSize * 0.8 - cards) / count;
+      const denom = 0.84 - 0.12 * count;
+      let screenMin = minFloor;
+      if (denom > 0.02) screenMin = Math.max(minFloor, (0.12 * cards) / denom + axisSize * 0.01);
+      else screenMin = maxGap;
+      return chipMins.map((chip) => {
+        const hard = Math.max(minFloor, chip || 0);
+        const spread = Math.min(maxGap, Math.max(desired, screenMin));
+        return Math.max(hard, spread);
+      });
+    }
+    function boundaryChip(order, leftRank, rightRank, along) {
+      let widest = 0;
+      DATA.edges.forEach((edge) => {
+        const source = byId(edge.from);
+        const target = byId(edge.to);
+        if (!source || !target) return;
+        const lo = Math.min(order.indexOf(source.rank), order.indexOf(target.rank));
+        const hi = Math.max(order.indexOf(source.rank), order.indexOf(target.rank));
+        const boundary = order.indexOf(leftRank);
+        if (lo <= boundary && hi > boundary) widest = Math.max(widest, along(edge));
+      });
+      return widest;
+    }
     function reflow() {
       const scale = scaleOf();
-      const gap = 60 * scale;
       const marginX = DATA.width * 0.08;
       const marginY = DATA.height * 0.08;
       const columns = {};
@@ -128,40 +162,55 @@
       });
       const order = Object.keys(columns).map(Number).sort((a, b) => a - b);
       if (!order.length) return;
+      const crossMin = DATA.height * 0.10;
       if (DATA.direction === "top_to_bottom") {
         order.forEach((rank) => columns[rank].sort((a, b) => a.x - b.x));
         const heights = order.map((rank) => Math.max.apply(null, columns[rank].map((node) => node.h)));
-        const total = heights.reduce((sum, value) => sum + value, 0) + gap * (order.length - 1);
-        let cursor = Math.max(marginY, (DATA.height - total) / 2);
+        const chipMins = [];
+        for (let index = 0; index < order.length - 1; index += 1) {
+          const chip = boundaryChip(order, order[index], order[index + 1], chipSpan);
+          chipMins.push(chip ? chip + 48 * scale : 0);
+        }
+        const gaps = gapsFor(heights, chipMins, DATA.height);
+        const total = heights.reduce((sum, value) => sum + value, 0) + gaps.reduce((sum, value) => sum + value, 0);
+        let cursor = total > DATA.height - 2 * marginY ? marginY : (DATA.height - total) / 2;
         order.forEach((rank, index) => {
           const column = columns[rank];
-          const totalW = column.reduce((sum, node) => sum + node.w, 0) + gap * (column.length - 1);
+          const inner = Math.max(DATA.width * 0.10, crossMin);
+          const totalW = column.reduce((sum, node) => sum + node.w, 0) + inner * (column.length - 1);
           let x = Math.max(marginX, (DATA.width - totalW) / 2);
           const cy = cursor + heights[index] / 2;
           column.forEach((node) => {
             node.y = cy;
             node.x = x + node.w / 2;
-            x += node.w + gap;
+            x += node.w + inner;
           });
-          cursor += heights[index] + gap;
+          cursor += heights[index] + (gaps[index] || 0);
         });
         return;
       }
       order.forEach((rank) => columns[rank].sort((a, b) => a.y - b.y));
       const widths = order.map((rank) => Math.max.apply(null, columns[rank].map((node) => node.w)));
-      const total = widths.reduce((sum, value) => sum + value, 0) + gap * (order.length - 1);
-      let cursor = Math.max(marginX, (DATA.width - total) / 2);
+      const chipMins = [];
+      for (let index = 0; index < order.length - 1; index += 1) {
+        const chip = boundaryChip(order, order[index], order[index + 1], chipSpan);
+        chipMins.push(chip ? chip + 48 * scale : 0);
+      }
+      const gaps = gapsFor(widths, chipMins, DATA.width);
+      const total = widths.reduce((sum, value) => sum + value, 0) + gaps.reduce((sum, value) => sum + value, 0);
+      let cursor = total > DATA.width - 2 * marginX ? marginX : (DATA.width - total) / 2;
       order.forEach((rank, index) => {
         const column = columns[rank];
-        const totalH = column.reduce((sum, node) => sum + node.h, 0) + gap * (column.length - 1);
+        const inner = Math.max(crossMin, 60 * scale);
+        const totalH = column.reduce((sum, node) => sum + node.h, 0) + inner * (column.length - 1);
         let y = Math.max(marginY, (DATA.height - totalH) / 2);
         const cx = cursor + widths[index] / 2;
         column.forEach((node) => {
           node.x = cx;
           node.y = y + node.h / 2;
-          y += node.h + gap;
+          y += node.h + inner;
         });
-        cursor += widths[index] + gap;
+        cursor += widths[index] + (gaps[index] || 0);
       });
     }
     function paintNode(node) {
@@ -232,10 +281,14 @@
       const dx = geom.x1 - geom.x0;
       const dy = geom.y1 - geom.y0;
       const span = Math.hypot(dx, dy) || 1;
-      let nx = -dy / span;
-      let ny = dx / span;
-      if (ny > 0) { nx = -nx; ny = -ny; }
-      let off = 14 * scale;
+      let nx = 0;
+      let ny = -1;
+      if (!edge.above) {
+        nx = -dy / span;
+        ny = dx / span;
+        if (ny > 0) { nx = -nx; ny = -ny; }
+      }
+      let off = edge.above ? 28 * scale : 14 * scale;
       for (let attempt = 0; attempt < 8; attempt += 1) {
         let lx = geom.mx + nx * off;
         let ly = geom.my + ny * off;
@@ -278,19 +331,25 @@
         el.setAttribute("y", Math.max(28, anchor.y - anchor.h / 2 - 18));
       });
     }
+    function includeBox(bounds, x, y, w, h) {
+      bounds.minX = Math.min(bounds.minX, x);
+      bounds.minY = Math.min(bounds.minY, y);
+      bounds.maxX = Math.max(bounds.maxX, x + w);
+      bounds.maxY = Math.max(bounds.maxY, y + h);
+    }
     function fitPose() {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      DATA.nodes.forEach((node) => {
-        minX = Math.min(minX, node.x - node.w / 2);
-        minY = Math.min(minY, node.y - node.h / 2);
-        maxX = Math.max(maxX, node.x + node.w / 2);
-        maxY = Math.max(maxY, node.y + node.h / 2);
+      const bounds = {minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity};
+      DATA.nodes.forEach((node) => includeBox(bounds, node.x - node.w / 2, node.y - node.h / 2, node.w, node.h));
+      document.querySelectorAll(".edge-chip rect, .group-label").forEach((el) => {
+        const box = el.getBBox();
+        includeBox(bounds, box.x, box.y, box.width, box.height);
       });
-      const bw = Math.max(1, maxX - minX);
-      const bh = Math.max(1, maxY - minY);
-      const zoom = Math.min(1, (DATA.width * 0.84) / bw, (DATA.height * 0.84) / bh);
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
+      const bw = Math.max(1, bounds.maxX - bounds.minX);
+      const bh = Math.max(1, bounds.maxY - bounds.minY);
+      let zoom = Math.min((DATA.width * 0.84) / bw, (DATA.height * 0.84) / bh);
+      zoom = Math.max(0.5, Math.min(1.6, zoom));
+      const cx = (bounds.minX + bounds.maxX) / 2;
+      const cy = (bounds.minY + bounds.maxY) / 2;
       return {
         tx: DATA.width / 2 - zoom * cx,
         ty: DATA.height / 2 - zoom * cy,
@@ -298,20 +357,38 @@
       };
     }
     function focusPose(node) {
-      let zoom = Math.min(DATA.baseZoom, (DATA.width * 0.9) / Math.max(node.w, 1), (DATA.height * 0.9) / Math.max(node.h, 1));
-      zoom = Math.max(1, zoom);
+      const overview = (DATA.fit && DATA.fit.zoom) || 1;
+      const limit = Math.min((DATA.width * 0.9) / Math.max(node.w, 1), (DATA.height * 0.9) / Math.max(node.h, 1));
+      let zoom = Math.min(overview * DATA.baseZoom, limit);
+      zoom = Math.max(zoom, Math.min(limit, overview * 1.05));
       return {
         tx: Math.round((DATA.width / 2 - zoom * node.x) * 100) / 100,
         ty: Math.round((DATA.height / 2 - zoom * node.y) * 100) / 100,
         zoom: Math.round(zoom * 1000) / 1000
       };
     }
-    function fitCards() {
+    function chipHitsCard(edge) {
+      const rect = document.querySelector("#chip-" + edge.id + " rect");
+      if (!rect) return false;
+      const x = Number(rect.getAttribute("x"));
+      const y = Number(rect.getAttribute("y"));
+      const w = Number(rect.getAttribute("width"));
+      const h = Number(rect.getAttribute("height"));
+      return DATA.nodes.some((node) => {
+        const left = node.x - node.w / 2;
+        const top = node.y - node.h / 2;
+        return x < left + node.w && x + w > left && y < top + node.h && y + h > top;
+      });
+    }
+    function measureNodes() {
       const scale = scaleOf();
+      const typeScale = DATA.typeScale || 1;
       DATA.nodes.forEach((node) => {
         const label = document.querySelector("#node-" + node.id + " .node-label");
         const sub = document.querySelector("#node-" + node.id + " .node-sub");
-        const fitted = fitLabel(label, (label.textContent || "").trim());
+        const raw = node.rawLabel || (label.textContent || "").trim();
+        node.rawLabel = raw;
+        const fitted = fitLabel(label, raw, typeScale);
         node.lines = fitted.lines;
         node.labelSize = fitted.size;
         const subW = sub ? fitSub(sub) : 0;
@@ -320,11 +397,38 @@
         const block = fitted.lines.length * fitted.size * 1.25 + subBlock;
         node.h = Math.max(96 * scale, block + 48 * scale);
       });
+    }
+    function placeAll() {
       reflow();
       DATA.nodes.forEach(paintNode);
       drawEdges();
       placeGroups();
+      const crowded = DATA.edges.filter((edge) => !edge.above && chipHitsCard(edge));
+      if (crowded.length) {
+        crowded.forEach((edge) => { edge.above = true; });
+        reflow();
+        DATA.nodes.forEach(paintNode);
+        drawEdges();
+        placeGroups();
+      }
       DATA.fit = fitPose();
+    }
+    function fitCards() {
+      DATA.restOpacity = DATA.nodes.length <= 3 ? 0.5 : 0.35;
+      document.querySelectorAll(".node").forEach((el) => { el.style.opacity = String(DATA.restOpacity); });
+      const radius = 10.5 * scaleOf();
+      document.querySelectorAll(".packet").forEach((dot) => dot.setAttribute("r", radius.toFixed(2)));
+      DATA.typeScale = 1;
+      measureNodes();
+      placeAll();
+      const zoom = DATA.fit.zoom || 1;
+      const smallest = Math.min.apply(null, DATA.nodes.map((node) => node.labelSize * zoom));
+      const minScreen = DATA.height * 0.022;
+      if (smallest + 0.4 < minScreen) {
+        DATA.typeScale = Math.min(1.8, minScreen / Math.max(smallest, 1));
+        measureNodes();
+        placeAll();
+      }
       DATA.nodes.forEach((node) => { DATA.cameras[node.id] = focusPose(node); });
       fitted = true;
     }
@@ -340,7 +444,7 @@
       DATA.steps.forEach((step) => {
         step.activate.forEach((id, index) => {
           master.fromTo("#node-" + id,
-            {opacity: 0.35, scale: 0.98},
+            {opacity: DATA.restOpacity || 0.35, scale: 0.98},
             {opacity: 1, scale: 1, duration: 0.45, ease: "power2.out", transformOrigin: "center center"},
             step.t + index * 0.15);
         });

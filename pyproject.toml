@@ -1,6 +1,6 @@
 [project]
 name = "demo-studio-mcp"
-version = "1.0.2"
+version = "1.0.3"
 description = "MCP server that plans, animates, narrates and renders software demo videos — flow diagrams, annotated screenshots, web recordings, TTS and FFmpeg composition"
 requires-python = ">=3.10"
 authors = [
@@ -40,6 +40,17 @@ Homepage = "https://github.com/Pawangunjkar/demo-studio-mcp"
 Repository = "https://github.com/Pawangunjkar/demo-studio-mcp"
 Issues = "https://github.com/Pawangunjkar/demo-studio-mcp/issues"
 Documentation = "https://github.com/Pawangunjkar/demo-studio-mcp#readme"
+
+[tool.ruff.lint]
+select = ["T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"examples/**" = ["T20"]
+"scripts/**" = ["T20"]
+"server.py" = ["T20"]
+"web_recorder.py" = ["T20"]
+"credential_store.py" = ["T20"]
+"binaries.py" = ["T20"]
 
 [build-system]
 requires = ["hatchling"]

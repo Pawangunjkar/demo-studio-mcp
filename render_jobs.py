@@ -124,6 +124,9 @@ class JobManager:
             job.state = "failed"
             job.error = str(exc)
             job.stage = job.stage or "validating"
+            work = getattr(exc, "work", None)
+            if work is not None:
+                job.log_path = str(Path(work) / "compose.log")
         else:
             job.state = "succeeded"
             job.stage = "done"
@@ -144,7 +147,7 @@ class JobManager:
         self._write(project, job)
 
     def _write(self, project: Project, job: RenderJob) -> None:
+        if not job.log_path:
+            job.log_path = str(Path(project.folder) / "scenes" / "render.log")
         path = Path(project.folder) / "jobs" / f"{job.job_id}.json"
         _atomic_write(path, job.model_dump_json(indent=2))
-        log = Path(project.folder) / "scenes" / "render.log"
-        job.log_path = str(log)

@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDERER_VERSION = "3"
+RENDERER_VERSION = "4"
 
 THEMES: dict[str, dict[str, str]] = {
     "saas-dark": {

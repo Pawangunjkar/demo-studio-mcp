@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-11-25
+
+### Fixed
+
+- Flow ranks are spaced from the frame, so the gaps are wide enough to see the moving packets and the edge labels.
+- The opening and closing overview zooms to fill the frame, and close-ups stay closer than that overview.
+- Render intermediates go in a work folder and are removed after success. `out/` keeps the mp4, srt, and optional vtt.
+
 ## [1.0.2] - 2026-11-25
 
 ### Fixed

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import shutil
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -177,7 +178,11 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
                 lambda: False,
             )
         except Exception as exc:
-            return fmt_err(str(exc), "read the scene ffmpeg log under the project scenes folder")
+            hint = "read the scene ffmpeg log under the project scenes folder"
+            work = getattr(exc, "work", None)
+            if work is not None:
+                hint = f"the work folder was kept at {work}"
+            return fmt_err(str(exc), hint)
         return fmt_ok(
             "Render finished",
             [f"mp4: {result['mp4']}", f"srt: {result['srt']}", f"cached: {result['cached']}", f"rendered: {result['rendered']}"],
@@ -208,6 +213,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             f"mp4: {job.output_mp4 or '-'}",
             f"srt: {job.output_srt or '-'}",
             f"error: {job.error or '-'}",
+            f"log: {job.log_path or '-'}",
         ]
         text = fmt_ok(f"Job {job_id}", lines, payload)
         return text if mark == "✅" else mark + text[1:]
@@ -471,91 +477,118 @@ def _mux(video: Path, audio: Path | None, dest: Path, duration: float, padding: 
     run_ffmpeg(cmd, log, max(60, duration * 4 + 60))
 
 
+class ComposeFailed(RuntimeError):
+    """Raised when composition fails. The work folder is kept for inspection."""
+
+    def __init__(self, message: str, work: Path):
+        super().__init__(f"{message} Work folder kept at {work}")
+        self.work = work
+
+
+def _remove_tree(folder: Path) -> None:
+    for _ in range(5):
+        try:
+            if folder.exists():
+                shutil.rmtree(folder)
+            return
+        except OSError:
+            time.sleep(0.2)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) -> dict:
     settings = project.settings
     transition = job.transition_type or settings.transition.type
     gap = 0 if transition == "none" else settings.transition.duration_sec
     durations = [scene.duration_sec or 0 for scene in project.scenes]
     total = output_duration(durations, transition, gap)
-    work = Path(project.folder) / "out"
-    work.mkdir(parents=True, exist_ok=True)
+    out = Path(project.folder) / "out"
+    out.mkdir(parents=True, exist_ok=True)
     render_id = hashlib.sha256(f"{job.job_id}|{voice}|{transition}".encode()).hexdigest()[:8]
     slug = project.project_id.split("-")[0] or "demo"
-    final_mp4 = work / f"{slug}-{render_id}.mp4"
+    final_mp4 = out / f"{slug}-{render_id}.mp4"
     if final_mp4.exists() and not job.overwrite:
         render_id = hashlib.sha256(f"{render_id}-extra".encode()).hexdigest()[:8]
-        final_mp4 = work / f"{slug}-{render_id}.mp4"
-    log = Path(project.folder) / "scenes" / "compose.log"
-    joined = work / f"{slug}-{render_id}-joined.mp4"
-    ffmpeg = require_ffmpeg()
-    if len(clips) == 1:
-        shutil.copy2(clips[0], joined)
-    elif transition == "none":
-        listing = write_concat_list(clips, work / "concat.txt")
-        from ffmpeg_composer import build_concat_command
+        final_mp4 = out / f"{slug}-{render_id}.mp4"
+    work = Path(project.folder) / "scenes" / "_compose" / render_id
+    work.mkdir(parents=True, exist_ok=True)
+    log = work / "compose.log"
+    job.log_path = str(log)
+    try:
+        joined = work / f"{slug}-{render_id}-joined.mp4"
+        ffmpeg = require_ffmpeg()
+        if len(clips) == 1:
+            shutil.copy2(clips[0], joined)
+        elif transition == "none":
+            listing = write_concat_list(clips, work / "concat.txt")
+            from ffmpeg_composer import build_concat_command
 
-        run_ffmpeg(build_concat_command(ffmpeg, listing, joined), log, max(90, total * 4 + 60))
-    else:
-        graph, _offsets = build_xfade_script(durations, transition, gap)
-        script = work / "xfade.txt"
-        script.write_text(graph, encoding="utf-8")
-        cmd = [ffmpeg, "-y"]
-        for clip in clips:
-            cmd += ["-i", str(clip)]
-        cmd += [
-            "-filter_complex_script", str(script),
-            "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", str(joined),
-        ]
-        run_ffmpeg(cmd, log, max(90, total * 4 + 60))
-    mastered = work / f"{slug}-{render_id}-audio.mp4"
-    if job.bg_music_path:
-        music = Path(project.folder) / job.bg_music_path
-        script = work / "duck.txt"
-        script.write_text(build_duck_script(total), encoding="utf-8")
-        cmd = [
-            ffmpeg, "-y", "-i", str(joined), "-i", str(music),
-            "-filter_complex_script", str(script),
-            "-map", "0:v", "-map", "[aout]",
-            "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-t", f"{total:.3f}", str(mastered),
-        ]
-        run_ffmpeg(cmd, log, max(90, total * 4 + 60))
-    else:
-        script = work / "loudnorm.txt"
-        script.write_text(build_loudnorm_script(), encoding="utf-8")
-        cmd = [
-            ffmpeg, "-y", "-i", str(joined),
-            "-filter_complex_script", str(script),
-            "-map", "0:v", "-map", "[aout]",
-            "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", str(mastered),
-        ]
-        run_ffmpeg(cmd, log, max(90, total * 4 + 60))
-    cues = _timeline_cues(project, durations, transition, gap, max_seconds=6.0)
-    srt_path = work / f"{slug}-{render_id}.srt"
-    srt_path.write_text(write_srt(cues), encoding="utf-8")
-    vtt_path = None
-    if job.write_vtt:
-        vtt_path = work / f"{slug}-{render_id}.vtt"
-        vtt_path.write_text(write_vtt(cues), encoding="utf-8")
-    if job.burn_subtitles and cues:
-        style = job.caption_style or "lower_third"
-        caption_src = work / f"{slug}-{render_id}.ass"
-        if style == "word_highlight":
-            words = _timeline_words(project, durations, transition, gap)
-            caption_src.write_text(write_ass(words, settings.resolution[0], settings.resolution[1]), encoding="utf-8")
+            run_ffmpeg(build_concat_command(ffmpeg, listing, joined), log, max(90, total * 4 + 60))
         else:
-            burn_cues = _timeline_cues(project, durations, transition, gap, max_seconds=3.5)
-            caption_src.write_text(
-                write_lower_third_ass(burn_cues, settings.resolution[0], settings.resolution[1]),
-                encoding="utf-8",
+            graph, _offsets = build_xfade_script(durations, transition, gap)
+            script = work / "xfade.txt"
+            script.write_text(graph, encoding="utf-8")
+            cmd = [ffmpeg, "-y"]
+            for clip in clips:
+                cmd += ["-i", str(clip)]
+            cmd += [
+                "-filter_complex_script", str(script),
+                "-map", "[vout]", "-map", "[aout]",
+                "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", str(joined),
+            ]
+            run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+        mastered = work / f"{slug}-{render_id}-audio.mp4"
+        if job.bg_music_path:
+            music = Path(project.folder) / job.bg_music_path
+            script = work / "duck.txt"
+            script.write_text(build_duck_script(total), encoding="utf-8")
+            cmd = [
+                ffmpeg, "-y", "-i", str(joined), "-i", str(music),
+                "-filter_complex_script", str(script),
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-t", f"{total:.3f}", str(mastered),
+            ]
+            run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+        else:
+            script = work / "loudnorm.txt"
+            script.write_text(build_loudnorm_script(), encoding="utf-8")
+            cmd = [
+                ffmpeg, "-y", "-i", str(joined),
+                "-filter_complex_script", str(script),
+                "-map", "0:v", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", str(mastered),
+            ]
+            run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+        cues = _timeline_cues(project, durations, transition, gap, max_seconds=6.0)
+        srt_path = out / f"{slug}-{render_id}.srt"
+        srt_path.write_text(write_srt(cues), encoding="utf-8")
+        vtt_path = None
+        if job.write_vtt:
+            vtt_path = out / f"{slug}-{render_id}.vtt"
+            vtt_path.write_text(write_vtt(cues), encoding="utf-8")
+        if job.burn_subtitles and cues:
+            style = job.caption_style or "lower_third"
+            caption_src = work / f"{slug}-{render_id}.ass"
+            if style == "word_highlight":
+                words = _timeline_words(project, durations, transition, gap)
+                caption_src.write_text(write_ass(words, settings.resolution[0], settings.resolution[1]), encoding="utf-8")
+            else:
+                burn_cues = _timeline_cues(project, durations, transition, gap, max_seconds=3.5)
+                caption_src.write_text(
+                    write_lower_third_ass(burn_cues, settings.resolution[0], settings.resolution[1]),
+                    encoding="utf-8",
+                )
+            cmd, _graph = build_caption_command(
+                ffmpeg, mastered, caption_src, work, style, settings.resolution[1], final_mp4
             )
-        cmd, _graph = build_caption_command(
-            ffmpeg, mastered, caption_src, work, style, settings.resolution[1], final_mp4
-        )
-        run_ffmpeg(cmd, log, max(90, total * 4 + 60), cwd=work)
-    else:
-        shutil.copy2(mastered, final_mp4)
+            run_ffmpeg(cmd, log, max(90, total * 4 + 60), cwd=work)
+        else:
+            shutil.copy2(mastered, final_mp4)
+    except Exception as exc:
+        raise ComposeFailed(str(exc), work) from exc
+    _remove_tree(work)
+    job.log_path = str(Path(project.folder) / "scenes" / "render.log")
     return {"mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None, "cached": 0, "rendered": 0}
 
 
