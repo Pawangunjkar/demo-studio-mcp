@@ -6,12 +6,14 @@
   :root { {{ css }} }
   html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: var(--bg); color: var(--text); font-family: {{ font }}; }
   svg { width: 100%; height: 100%; }
+  .node use { color: var(--accent); }
   .node-card { fill: var(--card); stroke: var(--line); }
   .node-label { fill: var(--text); font-size: {{ [22, (height * 0.024)|round]|max }}px; font-weight: 650; }
   .node-sub { fill: var(--muted); font-size: {{ [14, (height * 0.018)|round]|max }}px; }
   .group-label { font-size: {{ [14, (height * 0.018)|round]|max }}px; font-weight: 650; }
   .edge { fill: none; stroke: var(--accent); stroke-width: 3; }
   .edge-label { fill: var(--text); font-size: {{ [14, (height * 0.017)|round]|max }}px; }
+  .edge-chip-bg { fill: var(--bg); fill-opacity: 0.85; }
   .packet { fill: var(--primary); }
   #caption {
     position: absolute; left: 50%; top: 3.2%; transform: translateX(-50%);
@@ -27,25 +29,32 @@
   {% include "icons.svg.j2" %}
   <svg id="surface" viewBox="0 0 {{ width }} {{ height }}">
     <g id="camera">
-      {% for group in groups %}
-      <text class="group-label" x="{{ group.x }}" y="{{ group.y }}" fill="{{ group.color }}">{{ group.text }}</text>
-      {% endfor %}
       {% for edge in edges %}
       <path id="edge-{{ edge.id }}" class="edge" d="{{ edge.d }}" style="opacity:0"></path>
-      {% if edge.label %}<text id="label-{{ edge.id }}" class="edge-label" x="{{ edge.label_x }}" y="{{ edge.label_y }}" text-anchor="middle" style="opacity:0">{{ edge.label }}</text>{% endif %}
-      {% endfor %}
-      {% for node in nodes %}
-      <g id="node-{{ node.id }}" class="node" style="opacity:0">
-        <g class="halo" id="halo-{{ node.id }}">
-          <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="16"></rect>
-          <use href="#icon-{{ node.icon }}" x="{{ node.x - node.w/2 + 16 }}" y="{{ node.y - 16 }}" width="32" height="32"></use>
-          <text class="node-label" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y - (8 if node.subtitle else 0) }}">{{ node.label }}</text>
-          {% if node.subtitle %}<text class="node-sub" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y + 18 }}">{{ node.subtitle }}</text>{% endif %}
-        </g>
-      </g>
       {% endfor %}
       {% for packet in packets %}
       <circle id="pkt-{{ packet.id }}" class="packet" r="7" cx="0" cy="0" opacity="0"></circle>
+      {% endfor %}
+      {% for edge in edges %}
+      {% if edge.label %}
+      <g id="chip-{{ edge.id }}" class="edge-chip" style="opacity:0">
+        <rect class="edge-chip-bg" x="{{ edge.label_x }}" y="{{ edge.label_y }}" width="1" height="1" rx="6"></rect>
+        <text id="label-{{ edge.id }}" class="edge-label" x="{{ edge.label_x }}" y="{{ edge.label_y }}" text-anchor="middle" dominant-baseline="middle">{{ edge.label }}</text>
+      </g>
+      {% endif %}
+      {% endfor %}
+      {% for group in groups %}
+      <text id="group-{{ group.id }}" class="group-label" x="{{ group.x }}" y="{{ group.y }}" fill="{{ group.color }}">{{ group.text }}</text>
+      {% endfor %}
+      {% for node in nodes %}
+      <g id="node-{{ node.id }}" class="node" style="opacity:0.35">
+        <g class="halo" id="halo-{{ node.id }}">
+          <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="16"></rect>
+          <use href="#icon-{{ node.icon }}" x="{{ node.x - node.w/2 + 16 }}" y="{{ node.y - 16 }}" width="32" height="32"></use>
+          <text class="node-label" x="{{ node.x - node.w/2 + 60 }}" y="{{ node.y - (8 if node.subtitle else 0) }}">{{ node.label }}</text>
+          {% if node.subtitle %}<text class="node-sub" x="{{ node.x - node.w/2 + 60 }}" y="{{ node.y + 18 }}">{{ node.subtitle }}</text>{% endif %}
+        </g>
+      </g>
       {% endfor %}
     </g>
   </svg>
@@ -53,7 +62,272 @@
   <script src="gsap.min.js"></script>
   <script>
     const DATA = {{ data_json }};
-    const master = gsap.timeline({paused: true});
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    let master = null;
+    let fitted = false;
+
+    function scaleOf() {
+      return Math.min(DATA.width / 1920, DATA.height / 1080);
+    }
+    function byId(id) {
+      return DATA.nodes.find((node) => node.id === id);
+    }
+    function lineWidth(el, line) {
+      el.textContent = line;
+      return el.getComputedTextLength();
+    }
+    function fitLabel(el, raw) {
+      const maxW = DATA.width * 0.3;
+      const floor = DATA.height * 0.019;
+      let size = Math.max(22, Math.round(DATA.height * 0.024));
+      el.style.fontSize = size + "px";
+      let lines = [raw];
+      if (lineWidth(el, raw) > maxW && raw.indexOf(" ") >= 0) {
+        const words = raw.split(/\s+/);
+        let best = 1;
+        let bestWidth = Infinity;
+        for (let index = 1; index < words.length; index += 1) {
+          const width = Math.max(
+            lineWidth(el, words.slice(0, index).join(" ")),
+            lineWidth(el, words.slice(index).join(" "))
+          );
+          if (width < bestWidth) { bestWidth = width; best = index; }
+        }
+        lines = [words.slice(0, best).join(" "), words.slice(best).join(" ")];
+      }
+      let width = Math.max.apply(null, lines.map((line) => lineWidth(el, line)));
+      while (width > maxW && size > floor + 0.5) {
+        size = Math.max(floor, size - 1);
+        el.style.fontSize = size + "px";
+        width = Math.max.apply(null, lines.map((line) => lineWidth(el, line)));
+      }
+      return {lines: lines, width: width, size: size};
+    }
+    function fitSub(el) {
+      const maxW = DATA.width * 0.3;
+      const floor = DATA.height * 0.019;
+      let size = Math.max(14, Math.round(DATA.height * 0.018));
+      el.style.fontSize = size + "px";
+      let width = el.getComputedTextLength();
+      while (width > maxW && size > floor + 0.5) {
+        size = Math.max(floor, size - 1);
+        el.style.fontSize = size + "px";
+        width = el.getComputedTextLength();
+      }
+      return width;
+    }
+    function reflow() {
+      const scale = scaleOf();
+      const gap = 60 * scale;
+      const marginX = DATA.width * 0.08;
+      const marginY = DATA.height * 0.08;
+      const columns = {};
+      DATA.nodes.forEach((node) => {
+        if (node.fixed) return;
+        (columns[node.rank] = columns[node.rank] || []).push(node);
+      });
+      const order = Object.keys(columns).map(Number).sort((a, b) => a - b);
+      if (!order.length) return;
+      if (DATA.direction === "top_to_bottom") {
+        order.forEach((rank) => columns[rank].sort((a, b) => a.x - b.x));
+        const heights = order.map((rank) => Math.max.apply(null, columns[rank].map((node) => node.h)));
+        const total = heights.reduce((sum, value) => sum + value, 0) + gap * (order.length - 1);
+        let cursor = Math.max(marginY, (DATA.height - total) / 2);
+        order.forEach((rank, index) => {
+          const column = columns[rank];
+          const totalW = column.reduce((sum, node) => sum + node.w, 0) + gap * (column.length - 1);
+          let x = Math.max(marginX, (DATA.width - totalW) / 2);
+          const cy = cursor + heights[index] / 2;
+          column.forEach((node) => {
+            node.y = cy;
+            node.x = x + node.w / 2;
+            x += node.w + gap;
+          });
+          cursor += heights[index] + gap;
+        });
+        return;
+      }
+      order.forEach((rank) => columns[rank].sort((a, b) => a.y - b.y));
+      const widths = order.map((rank) => Math.max.apply(null, columns[rank].map((node) => node.w)));
+      const total = widths.reduce((sum, value) => sum + value, 0) + gap * (order.length - 1);
+      let cursor = Math.max(marginX, (DATA.width - total) / 2);
+      order.forEach((rank, index) => {
+        const column = columns[rank];
+        const totalH = column.reduce((sum, node) => sum + node.h, 0) + gap * (column.length - 1);
+        let y = Math.max(marginY, (DATA.height - totalH) / 2);
+        const cx = cursor + widths[index] / 2;
+        column.forEach((node) => {
+          node.x = cx;
+          node.y = y + node.h / 2;
+          y += node.h + gap;
+        });
+        cursor += widths[index] + gap;
+      });
+    }
+    function paintNode(node) {
+      const left = node.x - node.w / 2;
+      const top = node.y - node.h / 2;
+      const textX = left + 60;
+      const label = document.querySelector("#node-" + node.id + " .node-label");
+      const sub = document.querySelector("#node-" + node.id + " .node-sub");
+      const icon = document.querySelector("#node-" + node.id + " use");
+      const rect = document.querySelector("#node-" + node.id + " .node-card");
+      rect.setAttribute("x", left);
+      rect.setAttribute("y", top);
+      rect.setAttribute("width", node.w);
+      rect.setAttribute("height", node.h);
+      icon.setAttribute("x", left + 16);
+      icon.setAttribute("y", node.y - 16);
+      label.style.fontSize = node.labelSize + "px";
+      label.textContent = "";
+      const lineH = node.labelSize * 1.25;
+      const subBlock = sub ? Math.max(14, DATA.height * 0.018) + 6 : 0;
+      const block = node.lines.length * lineH + subBlock;
+      const start = node.y - block / 2 + lineH * 0.8;
+      node.lines.forEach((line, index) => {
+        const span = document.createElementNS(SVG_NS, "tspan");
+        span.setAttribute("x", textX);
+        span.setAttribute("y", start + index * lineH);
+        span.textContent = line;
+        label.appendChild(span);
+      });
+      if (sub) {
+        sub.setAttribute("x", textX);
+        sub.setAttribute("y", start + node.lines.length * lineH + 2);
+      }
+    }
+    function border(box, towardX, towardY) {
+      const dx = towardX - box.x;
+      const dy = towardY - box.y;
+      if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return [box.x, box.y];
+      const scales = [];
+      if (Math.abs(dx) > 1e-6) scales.push((box.w / 2) / Math.abs(dx));
+      if (Math.abs(dy) > 1e-6) scales.push((box.h / 2) / Math.abs(dy));
+      const factor = Math.min.apply(null, scales);
+      return [box.x + dx * factor, box.y + dy * factor];
+    }
+    function edgeGeometry(edge) {
+      const source = byId(edge.from);
+      const target = byId(edge.to);
+      const start = border(source, target.x, target.y);
+      const end = border(target, source.x, source.y);
+      const x0 = start[0], y0 = start[1], x1 = end[0], y1 = end[1];
+      const c1x = x0 + (x1 - x0) * 0.4;
+      const c1y = y0 + (y1 - y0) * 0.4;
+      const c2x = x1 - (x1 - x0) * 0.4;
+      const c2y = y1 - (y1 - y0) * 0.4;
+      return {
+        d: "M " + x0.toFixed(1) + " " + y0.toFixed(1) + " C " + c1x.toFixed(1) + " " + c1y.toFixed(1) + ", " + c2x.toFixed(1) + " " + c2y.toFixed(1) + ", " + x1.toFixed(1) + " " + y1.toFixed(1),
+        x0: x0, y0: y0, x1: x1, y1: y1,
+        mx: 0.125 * x0 + 0.375 * c1x + 0.375 * c2x + 0.125 * x1,
+        my: 0.125 * y0 + 0.375 * c1y + 0.375 * c2y + 0.125 * y1
+      };
+    }
+    function placeLabel(edge, geom) {
+      const text = document.getElementById("label-" + edge.id);
+      const chip = document.getElementById("chip-" + edge.id);
+      if (!text || !chip) return;
+      const rect = chip.querySelector("rect");
+      const scale = scaleOf();
+      const dx = geom.x1 - geom.x0;
+      const dy = geom.y1 - geom.y0;
+      const span = Math.hypot(dx, dy) || 1;
+      let nx = -dy / span;
+      let ny = dx / span;
+      if (ny > 0) { nx = -nx; ny = -ny; }
+      let off = 14 * scale;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        let lx = geom.mx + nx * off;
+        let ly = geom.my + ny * off;
+        if (ly < DATA.height * 0.08) {
+          nx = -nx;
+          ny = -ny;
+          lx = geom.mx + nx * off;
+          ly = geom.my + ny * off;
+        }
+        text.setAttribute("x", lx);
+        text.setAttribute("y", ly);
+        const box = text.getBBox();
+        const pad = 6 * scale;
+        rect.setAttribute("x", box.x - pad);
+        rect.setAttribute("y", box.y - pad);
+        rect.setAttribute("width", Math.max(1, box.width + pad * 2));
+        rect.setAttribute("height", Math.max(1, box.height + pad * 2));
+        rect.setAttribute("rx", 6 * scale);
+        const dist = Math.hypot((box.x + box.width / 2) - geom.mx, (box.y + box.height / 2) - geom.my);
+        const need = Math.max(10 * (DATA.height / 1080), box.height / 2 + 8);
+        if (dist + 0.5 >= need) break;
+        off += (need - dist) + 2;
+      }
+    }
+    function drawEdges() {
+      DATA.edges.forEach((edge) => {
+        const geom = edgeGeometry(edge);
+        const path = document.getElementById("edge-" + edge.id);
+        if (path) path.setAttribute("d", geom.d);
+        placeLabel(edge, geom);
+      });
+    }
+    function placeGroups() {
+      DATA.groups.forEach((group) => {
+        const members = DATA.nodes.filter((node) => node.group === group.id);
+        const el = document.getElementById("group-" + group.id);
+        if (!el || !members.length) return;
+        const anchor = members.reduce((best, node) => (node.x < best.x || (node.x === best.x && node.y < best.y) ? node : best));
+        el.setAttribute("x", anchor.x - anchor.w / 2);
+        el.setAttribute("y", Math.max(28, anchor.y - anchor.h / 2 - 18));
+      });
+    }
+    function fitPose() {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      DATA.nodes.forEach((node) => {
+        minX = Math.min(minX, node.x - node.w / 2);
+        minY = Math.min(minY, node.y - node.h / 2);
+        maxX = Math.max(maxX, node.x + node.w / 2);
+        maxY = Math.max(maxY, node.y + node.h / 2);
+      });
+      const bw = Math.max(1, maxX - minX);
+      const bh = Math.max(1, maxY - minY);
+      const zoom = Math.min(1, (DATA.width * 0.84) / bw, (DATA.height * 0.84) / bh);
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      return {
+        tx: DATA.width / 2 - zoom * cx,
+        ty: DATA.height / 2 - zoom * cy,
+        zoom: Math.round(zoom * 1000) / 1000
+      };
+    }
+    function focusPose(node) {
+      let zoom = Math.min(DATA.baseZoom, (DATA.width * 0.9) / Math.max(node.w, 1), (DATA.height * 0.9) / Math.max(node.h, 1));
+      zoom = Math.max(1, zoom);
+      return {
+        tx: Math.round((DATA.width / 2 - zoom * node.x) * 100) / 100,
+        ty: Math.round((DATA.height / 2 - zoom * node.y) * 100) / 100,
+        zoom: Math.round(zoom * 1000) / 1000
+      };
+    }
+    function fitCards() {
+      const scale = scaleOf();
+      DATA.nodes.forEach((node) => {
+        const label = document.querySelector("#node-" + node.id + " .node-label");
+        const sub = document.querySelector("#node-" + node.id + " .node-sub");
+        const fitted = fitLabel(label, (label.textContent || "").trim());
+        node.lines = fitted.lines;
+        node.labelSize = fitted.size;
+        const subW = sub ? fitSub(sub) : 0;
+        node.w = Math.max(220 * scale, 76 + Math.max(fitted.width, subW));
+        const subBlock = sub ? Math.max(14, DATA.height * 0.018) + 6 : 0;
+        const block = fitted.lines.length * fitted.size * 1.25 + subBlock;
+        node.h = Math.max(96 * scale, block + 48 * scale);
+      });
+      reflow();
+      DATA.nodes.forEach(paintNode);
+      drawEdges();
+      placeGroups();
+      DATA.fit = fitPose();
+      DATA.nodes.forEach((node) => { DATA.cameras[node.id] = focusPose(node); });
+      fitted = true;
+    }
     function edgeLen(id) {
       const path = document.getElementById("edge-" + id);
       const len = path.getTotalLength();
@@ -61,41 +335,55 @@
       path.style.strokeDashoffset = String(len);
       return len;
     }
-    DATA.steps.forEach((step) => {
-      step.activate.forEach((id, index) => {
-        master.fromTo("#node-" + id,
-          {opacity: 0, scale: 0.92},
-          {opacity: 1, scale: 1, duration: 0.5, ease: "power2.out", transformOrigin: "center center"},
-          step.t + index * 0.15);
+    function buildTimeline() {
+      master = gsap.timeline({paused: true});
+      DATA.steps.forEach((step) => {
+        step.activate.forEach((id, index) => {
+          master.fromTo("#node-" + id,
+            {opacity: 0.35, scale: 0.98},
+            {opacity: 1, scale: 1, duration: 0.45, ease: "power2.out", transformOrigin: "center center"},
+            step.t + index * 0.15);
+        });
+        step.reveal_edges.forEach((id) => {
+          const len = edgeLen(id);
+          master.to("#edge-" + id, {opacity: 1, duration: 0.2}, step.t);
+          master.fromTo("#edge-" + id, {strokeDashoffset: len}, {strokeDashoffset: 0, duration: 0.8, ease: "power1.out"}, step.t);
+          const chip = document.getElementById("chip-" + id);
+          if (chip) master.to(chip, {opacity: 1, duration: 0.3}, step.t + 0.4);
+        });
       });
-      step.reveal_edges.forEach((id) => {
-        const len = edgeLen(id);
-        master.to("#edge-" + id, {opacity: 1, duration: 0.2}, step.t);
-        master.fromTo("#edge-" + id, {strokeDashoffset: len}, {strokeDashoffset: 0, duration: 0.8, ease: "power1.out"}, step.t);
-        const label = document.getElementById("label-" + id);
-        if (label) master.to(label, {opacity: 1, duration: 0.3}, step.t + 0.4);
-      });
-    });
-    master.to({}, {duration: DATA.duration});
+      master.to({}, {duration: DATA.duration});
+    }
     function ease(u) {
       return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
     }
     function cameraPose(t) {
-      let prev = {t: 0, tx: 0, ty: 0, zoom: 1};
-      for (const step of DATA.steps) {
-        const target = (step.camera && DATA.cameras[step.camera]) ? DATA.cameras[step.camera] : DATA.fit;
-        const next = {t: step.t, tx: target.tx, ty: target.ty, zoom: target.zoom};
-        if (t < next.t) return {tx: prev.tx, ty: prev.ty, zoom: prev.zoom};
+      if (DATA.cameraMode === "static") return {tx: 0, ty: 0, zoom: 1};
+      const fit = DATA.fit;
+      const hold = Math.max(0.8, DATA.steps.length ? DATA.steps[0].t : 0);
+      const outro = Math.max(hold + 0.05, DATA.duration - 1.2);
+      const keys = [{t: 0, pose: fit}];
+      DATA.steps.forEach((step) => {
+        const start = Math.max(step.t, hold);
+        if (start >= outro) return;
+        const target = (step.camera && DATA.cameras[step.camera]) ? DATA.cameras[step.camera] : fit;
+        keys.push({t: start, pose: target});
+      });
+      keys.push({t: outro, pose: fit});
+      let prev = keys[0].pose;
+      for (let index = 1; index < keys.length; index += 1) {
+        const next = keys[index];
+        if (t < next.t) return prev;
         const span = 0.8;
-        if (t >= next.t + span) { prev = next; continue; }
+        if (t >= next.t + span) { prev = next.pose; continue; }
         const u = ease((t - next.t) / span);
         return {
-          tx: prev.tx + (next.tx - prev.tx) * u,
-          ty: prev.ty + (next.ty - prev.ty) * u,
-          zoom: prev.zoom + (next.zoom - prev.zoom) * u
+          tx: prev.tx + (next.pose.tx - prev.tx) * u,
+          ty: prev.ty + (next.pose.ty - prev.ty) * u,
+          zoom: prev.zoom + (next.pose.zoom - prev.zoom) * u
         };
       }
-      return {tx: prev.tx, ty: prev.ty, zoom: prev.zoom};
+      return prev;
     }
     function applyCamera(t) {
       const pose = cameraPose(t);
@@ -111,7 +399,7 @@
         for (let later = index + 1; later < DATA.steps.length; later += 1) {
           if (DATA.steps[later].activate.length) { end = DATA.steps[later].t; break; }
         }
-        step.activate.forEach((id) => ranges.push({id, start: step.t, end}));
+        step.activate.forEach((id) => ranges.push({id: id, start: step.t, end: end}));
       });
       return ranges;
     }
@@ -135,7 +423,8 @@
           halo.removeAttribute("transform");
           return;
         }
-        const pulse = 0.5 + 0.5 * Math.abs(Math.sin(((t - RANGES.find((range) => range.id === node.id).start) % 1.2) / 1.2 * Math.PI));
+        const started = RANGES.find((range) => range.id === node.id).start;
+        const pulse = 0.5 + 0.5 * Math.abs(Math.sin(((t - started) % 1.2) / 1.2 * Math.PI));
         halo.style.filter = "drop-shadow(0 0 18px " + accentColor(pulse.toFixed(3)) + ")";
         halo.setAttribute("transform", "translate(" + node.x + " " + node.y + ") scale(1.02) translate(" + (-node.x) + " " + (-node.y) + ")");
       });
@@ -162,6 +451,8 @@
     window.__ready = false;
     window.seekTo = function(t) {
       window.__ready = false;
+      if (!fitted) fitCards();
+      if (!master) buildTimeline();
       master.pause(Math.max(0, t));
       applyCamera(t);
       applyGlow(t);
@@ -172,7 +463,11 @@
       placePackets(t);
       requestAnimationFrame(() => { window.__ready = true; });
     };
-    document.fonts.ready.then(() => requestAnimationFrame(() => { window.__ready = true; }));
+    document.fonts.ready.then(() => {
+      fitCards();
+      buildTimeline();
+      requestAnimationFrame(() => { window.__ready = true; });
+    });
   </script>
 </body>
 </html>

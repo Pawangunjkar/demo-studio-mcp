@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-11-25
+
+### Fixed
+
+- Node cards are sized from the measured label, so long names stay inside the rounded box and neighboring cards keep a gap.
+- Edge labels sit on a chip beside the line. Packet dots travel under that chip.
+- A guided flow opens on the whole diagram, zooms gently to each step, and ends on the overview again. `camera_mode: "static"` does not zoom.
+- Built-in icons are 24x24 line drawings. The gateway icon is a door with an arrow through it.
+- Screenshot spotlights dim the surround to 70% and draw an accent outline around each highlight.
+
 ## [1.0.1] - 2026-11-25
 
 ### Changed

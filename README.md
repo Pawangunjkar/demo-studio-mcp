@@ -368,6 +368,8 @@ demo_add_flow_diagram_scene(project_id="acme-api-3f9a1c", title="Checkout", flow
 
 Built-in icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud`, `user`, `lock`, `cache`, `function`, `generic`. An unknown icon becomes `generic` and the tool warns. More than 12 nodes is an error. More than 8 is a warning.
 
+`camera_mode` is optional. `guided` (the default) holds a fit-all overview, zooms to each step between 1.25x and 1.5x, then eases back to the whole diagram. `static` leaves the camera at identity so the whole diagram stays in frame and only reveals, glows, and packets move. Any other value is an error from `demo_validate_flow_spec`.
+
 ### Category 5: Recording, clips, and audio
 
 #### `demo_record_web_clip`

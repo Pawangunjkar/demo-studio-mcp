@@ -53,3 +53,12 @@
 - Known gaps: the spotlight dim on the dark dashboard is faint next to the purple orders card. The first sample attempt in this pass still burned captions because the installed package copy was stale; `uv sync` refreshed it and the re-render used `burn_subtitles=false`.
 - Commit: `825816c` `fix: no burned subtitles by default, center flow camera, keep punctuation` on `main` (not pushed)
 - Next: all phases done
+
+## Polish pass report
+- Built: node cards are sized in the browser after fonts load, before `window.__ready`; edge labels sit on a background chip beside the curve; guided scenes hold a fit-all overview, zoom between 1.25x and 1.5x, then return to the overview; `camera_mode` is `guided` or `static`; icons are 24x24 strokes and the gateway is a door with an arrow; screenshot dim is 0.7 with an accent outline; `RENDERER_VERSION` is `3`; package version is 1.0.2
+- Tests: `.venv\Scripts\python.exe -m unittest discover -s tests -v` — 40 passed, 0 failed, 0 skipped
+- Gate: pass. Camera offset at 1280x720: Web Client 0.21% x and 0.12% y, PostgreSQL 0.20% x and 0.12% y (limit 6%). Long labels "Payment Authorization Service" (326 px) and "PostgreSQL Primary" (204 px) sit inside cards 403 px and 277 px wide, and the cards do not overlap. The SQL chip center is 19.5 px from the path midpoint (limit 6.7 px at 720p). At 0.4 s and at 5.32 s every card is inside the 1280x720 frame. Static mode stays `translate(0 0) scale(1)`. Bottom-band difference 0.999. Burned caption box height 2.1% of the frame, top at 93.3%. QA frames: `examples/qa_frames/flow_overview.png` shows all four nodes after the title fade; `flow.png` centers API Gateway, with the glow, the "Gateway" pill, and "HTTPS" beside the line; the gateway icon is a door with an arrow; `screenshot.png` has a cyan outline around the orders card. Sample MP4 `C:\Users\pawan\AppData\Local\Temp\demo-studio-sample\order-service-walkthrough-b44d39\out\order-d9dda4aa.mp4` is 25.7 s, 1920x1080, 30 fps. The second render reported `scenes_cached=4` and `scenes_rendered=0`.
+- Decisions: see `DECISIONS.md` (measured cards, fit overview versus identity static camera, zoom range)
+- Known gaps: during the gateway close-up the far PostgreSQL card is partly past the right edge. Unrevealed nodes stay at 35% opacity in the overview, so they look faint until their step. `flow_overview.png` is taken just after the crossfade (local time about 0.65 s) so the title card is not mixed in.
+- Commit: hash recorded below
+- Next: all phases done

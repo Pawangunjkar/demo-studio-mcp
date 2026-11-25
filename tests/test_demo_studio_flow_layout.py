@@ -71,8 +71,24 @@ class FlowLayoutTests(unittest.TestCase):
         small = layout_flow(_spec(nodes=[{"id": "a", "label": "A"}], edges=[]), 1920, 1080)
         wide = layout_flow(_spec(), 1920, 1080)
         self.assertGreater(small.zoom, wide.zoom)
-        self.assertGreaterEqual(wide.zoom, 1.4)
-        self.assertLessEqual(small.zoom, 1.8)
+        self.assertGreaterEqual(wide.zoom, 1.25)
+        self.assertLessEqual(small.zoom, 1.5)
+
+    def test_camera_mode_is_guided_or_static(self):
+        from flow_tools import validate_flow_payload
+
+        payload = _spec().model_dump(by_alias=True)
+        spec, errors, _warnings = validate_flow_payload(payload)
+        self.assertEqual(errors, [])
+        self.assertEqual(spec.camera_mode, "guided")
+        payload["camera_mode"] = "static"
+        spec, errors, _warnings = validate_flow_payload(payload)
+        self.assertEqual(errors, [])
+        self.assertEqual(spec.camera_mode, "static")
+        payload["camera_mode"] = "orbit"
+        spec, errors, _warnings = validate_flow_payload(payload)
+        self.assertIsNone(spec)
+        self.assertTrue(any("camera_mode" in error for error in errors))
 
     def test_position_override(self):
         spec = _spec()

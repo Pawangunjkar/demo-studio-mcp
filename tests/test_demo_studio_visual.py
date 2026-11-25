@@ -46,12 +46,13 @@ FLOW = {
     "steps": [
         {"at": {"time_sec": 0.2}, "activate": ["client"], "camera": "client", "caption": "Place order"},
         {
-            "at": {"time_sec": 1.5},
+            "at": {"time_sec": 2.4},
             "activate": ["db"],
             "reveal_edges": ["e1", "e2", "e3"],
             "camera": "db",
             "caption": "Stored",
         },
+        {"at": {"time_sec": 4.5}, "activate": ["svc"], "camera": "svc", "caption": "Service"},
     ],
 }
 SCRIPT = "A user clicks Place Order. The gateway stores the row."
@@ -130,7 +131,7 @@ class VisualTests(unittest.TestCase):
             page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
             page.goto(html.as_uri())
             page.wait_for_function("() => window.__ready === true")
-            for timestamp, node_id in ((1.15, "client"), (2.35, "db")):
+            for timestamp, node_id in ((1.9, "client"), (3.4, "db")):
                 page.evaluate("(t) => window.seekTo(t)", timestamp)
                 page.wait_for_function("() => window.__ready === true")
                 box = page.locator(f"#node-{node_id}").bounding_box()
@@ -161,7 +162,7 @@ class VisualTests(unittest.TestCase):
             idle = page.locator("#halo-db").evaluate("el => getComputedStyle(el).filter")
             self.assertIn("drop-shadow", active)
             self.assertNotIn("drop-shadow", idle)
-            page.evaluate("(t) => window.seekTo(t)", 2.35)
+            page.evaluate("(t) => window.seekTo(t)", 2.7)
             page.wait_for_function("() => window.__ready === true")
             later = page.locator("#halo-client").evaluate("el => getComputedStyle(el).filter")
             focused = page.locator("#halo-db").evaluate("el => getComputedStyle(el).filter")
@@ -242,6 +243,133 @@ class VisualTests(unittest.TestCase):
         print("CAPTION", round(box_height, 3), round(box_top, 3))
         self.assertLessEqual(box_height, 0.12)
         self.assertGreaterEqual(box_top, 0.78)
+
+    def test_long_labels_fit_and_clear_the_edge(self):
+        spec = {
+            "layout": "left_to_right",
+            "nodes": [
+                {"id": "pay", "label": "Payment Authorization Service", "subtitle": "PCI zone", "icon": "lock"},
+                {"id": "db", "label": "PostgreSQL Primary", "icon": "database"},
+            ],
+            "edges": [{"id": "e1", "from": "pay", "to": "db", "label": "SQL", "packets": 1}],
+            "steps": [
+                {"at": {"time_sec": 0.2}, "activate": ["pay"], "reveal_edges": ["e1"], "camera": "pay", "caption": "Authorize"},
+                {"at": {"time_sec": 2.0}, "activate": ["db"], "camera": "db", "caption": "Stored"},
+            ],
+        }
+        page = self._open_flow(spec, 6.0)
+        try:
+            page.evaluate("(t) => window.seekTo(t)", 0.4)
+            page.wait_for_function("() => window.__ready === true")
+            measured = page.evaluate(
+                """() => {
+                  const nodes = DATA.nodes.map((node) => {
+                    const card = document.querySelector("#node-" + node.id + " .node-card").getBoundingClientRect();
+                    const label = document.querySelector("#node-" + node.id + " .node-label").getBoundingClientRect();
+                    const subEl = document.querySelector("#node-" + node.id + " .node-sub");
+                    const sub = subEl ? subEl.getBoundingClientRect() : null;
+                    return {
+                      id: node.id,
+                      card: {x: card.x, y: card.y, w: card.width, h: card.height},
+                      label: {x: label.x, y: label.y, w: label.width, h: label.height},
+                      sub: sub ? {x: sub.x, y: sub.y, w: sub.width, h: sub.height} : null
+                    };
+                  });
+                  const path = document.getElementById("edge-e1");
+                  const text = document.getElementById("label-e1").getBoundingClientRect();
+                  const mid = path.getPointAtLength(path.getTotalLength() / 2);
+                  const screen = new DOMPoint(mid.x, mid.y).matrixTransform(path.getScreenCTM());
+                  return {nodes, dist: Math.hypot((text.x + text.width / 2) - screen.x, (text.y + text.height / 2) - screen.y), height: DATA.height};
+                }"""
+            )
+        finally:
+            self._close_flow(page)
+        limit = 10 * (measured["height"] / 1080)
+        print("LABEL_FIT", measured["nodes"], "EDGE_DIST", round(measured["dist"], 2), "LIMIT", round(limit, 2))
+        cards = []
+        for node in measured["nodes"]:
+            cards.append(node["card"])
+            for key in ("label", "sub"):
+                box = node[key]
+                if not box:
+                    continue
+                self.assertGreaterEqual(box["x"], node["card"]["x"] - 1, node["id"])
+                self.assertGreaterEqual(box["y"], node["card"]["y"] - 1, node["id"])
+                self.assertLessEqual(box["x"] + box["w"], node["card"]["x"] + node["card"]["w"] + 1, node["id"])
+                self.assertLessEqual(box["y"] + box["h"], node["card"]["y"] + node["card"]["h"] + 1, node["id"])
+        overlap = min(cards[0]["x"] + cards[0]["w"], cards[1]["x"] + cards[1]["w"]) - max(cards[0]["x"], cards[1]["x"])
+        self.assertLessEqual(overlap, 1)
+        self.assertGreaterEqual(measured["dist"], limit - 0.5)
+
+    def test_overview_keeps_every_node_in_frame(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
+            page.goto(self.html_on.as_uri())
+            page.wait_for_function("() => window.__ready === true")
+            duration = page.evaluate("() => DATA.duration")
+            for timestamp in (0.4, duration - 0.3):
+                page.evaluate("(t) => window.seekTo(t)", timestamp)
+                page.wait_for_function("() => window.__ready === true")
+                boxes = page.evaluate(
+                    """() => DATA.nodes.map((node) => {
+                      const box = document.querySelector("#node-" + node.id + " .node-card").getBoundingClientRect();
+                      return {id: node.id, x: box.x, y: box.y, w: box.width, h: box.height};
+                    })"""
+                )
+                print("OVERVIEW", round(timestamp, 2), boxes)
+                for box in boxes:
+                    self.assertGreaterEqual(box["x"], -2, box["id"])
+                    self.assertGreaterEqual(box["y"], -2, box["id"])
+                    self.assertLessEqual(box["x"] + box["w"], 1282, box["id"])
+                    self.assertLessEqual(box["y"] + box["h"], 722, box["id"])
+            browser.close()
+
+    def test_static_camera_stays_identity(self):
+        spec = json.loads(json.dumps(FLOW))
+        spec["camera_mode"] = "static"
+        page = self._open_flow(spec, 4.0)
+        try:
+            transforms = []
+            for timestamp in (0.2, 1.5, 3.2):
+                page.evaluate("(t) => window.seekTo(t)", timestamp)
+                page.wait_for_function("() => window.__ready === true")
+                transforms.append(page.evaluate("() => document.getElementById('camera').getAttribute('transform')"))
+        finally:
+            self._close_flow(page)
+        print("STATIC", transforms)
+        for transform in transforms:
+            self.assertEqual(transform, "translate(0 0) scale(1)")
+
+    def _open_flow(self, spec: dict, duration: float):
+        from playwright.sync_api import sync_playwright
+
+        from flow_renderer import render_flow_html
+
+        added = self.server.demo_add_flow_diagram_scene(
+            project_id=self.project_id, title="Measured", flow_spec=json.dumps(spec)
+        )
+        self.assertTrue(added.startswith("✅"), added)
+        scene_id = added.split("scene_id: ")[1].splitlines()[0].strip()
+        project = self.server._store.load(self.project_id)
+        scene = next(item for item in project.scenes if item.scene_id == scene_id)
+        folder = Path(self.server._store.folder_of(project)) / "scenes" / scene_id
+        html = render_flow_html(project, scene, duration, folder)
+        playwright = sync_playwright().start()
+        browser = playwright.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
+        page.goto(html.as_uri())
+        page.wait_for_function("() => window.__ready === true", timeout=15000)
+        page._driver = playwright
+        return page
+
+    def _close_flow(self, page) -> None:
+        driver = getattr(page, "_driver", None)
+        page.context.browser.close()
+        if driver:
+            driver.stop()
 
 
 def _mean_diff(left: Path, right: Path, top_frac: float) -> float:

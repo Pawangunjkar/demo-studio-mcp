@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDERER_VERSION = "2"
+RENDERER_VERSION = "3"
 
 THEMES: dict[str, dict[str, str]] = {
     "saas-dark": {
@@ -217,6 +217,7 @@ class FlowStep(BaseModel):
 
 class FlowSpec(BaseModel):
     layout: Literal["left_to_right", "top_to_bottom", "auto"] = "left_to_right"
+    camera_mode: Literal["guided", "static"] = "guided"
     nodes: list[FlowNode]
     groups: list[FlowGroup] = Field(default_factory=list)
     edges: list[FlowEdge] = Field(default_factory=list)

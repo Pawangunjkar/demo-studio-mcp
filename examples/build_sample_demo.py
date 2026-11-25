@@ -118,6 +118,7 @@ def _export_frames(project_id: str, mp4: Path) -> None:
     flow_at = min(flow_at, starts[1] + max(0.4, durations[1] - 0.4))
     picks = {
         "title.png": starts[0] + 0.8,
+        "flow_overview.png": starts[1] + gap + 0.15,
         "flow.png": flow_at,
         "screenshot.png": starts[2] + min(1.4, durations[2] * 0.45),
         "outro.png": starts[3] + 0.6,

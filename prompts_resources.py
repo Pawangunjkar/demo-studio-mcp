@@ -99,6 +99,7 @@ Do this in order:
                 {"id": "e2", "from": "api", "to": "svc", "label": "gRPC", "packets": 2},
                 {"id": "e3", "from": "svc", "to": "db", "label": "SQL", "packets": 1},
             ],
+            "camera_mode": "guided",
             "steps": [
                 {"at": {"sentence": 0}, "activate": ["client"], "camera": "client", "caption": "Place order"},
                 {"at": {"sentence": 1}, "activate": ["api"], "reveal_edges": ["e1"], "send_packets": ["e1"], "camera": "api", "caption": "Gateway"},
@@ -115,6 +116,7 @@ Output one FlowSpec JSON object:
 - icons from this set: browser, gateway, server, database, queue, cloud, user, lock, cache, function, generic
 - 3 to 6 steps aligned to narration sentences (at.sentence is zero-based)
 - step captions are optional and only 2 to 6 words, such as "Order saved". Put the explanation in the narration, not on screen. Leave caption off when the diagram labels are enough.
+- camera_mode is optional. "guided" (default) opens on the whole diagram, zooms toward each step, then returns to the overview. "static" keeps every node in frame and does not zoom.
 - the last step stays on screen until the scene ends
 
 Call demo_validate_flow_spec before demo_add_flow_diagram_scene.

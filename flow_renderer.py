@@ -90,16 +90,39 @@ def render_flow_html(project: Project, scene: FlowScene, duration: float, folder
             count = edge.packets if edge else 1
             for index in range(max(0, count)):
                 packets.append({"id": f"{edge_id}-{index}", "edge": edge_id, "start": round(start + index * 0.25, 3)})
+    fixed = {node.id for node in scene.flow_spec.nodes if node.position is not None}
+    groups = _group_labels(scene, laid)
     data = {
         "width": laid.width,
         "height": laid.height,
         "duration": duration,
+        "direction": laid.direction,
+        "baseZoom": laid.zoom,
+        "cameraMode": scene.flow_spec.camera_mode,
         "steps": steps,
         "cameras": {
             box.id: camera_pose(box.x, box.y, box.w, box.h, laid.cameras[box.id].zoom, laid.width, laid.height)
             for box in laid.nodes
         },
-        "nodes": [{"id": box.id, "x": box.x, "y": box.y} for box in laid.nodes],
+        "nodes": [
+            {
+                "id": box.id,
+                "x": box.x,
+                "y": box.y,
+                "w": box.w,
+                "h": box.h,
+                "rank": box.rank,
+                "group": box.group,
+                "fixed": box.id in fixed,
+            }
+            for box in laid.nodes
+        ],
+        "edges": [
+            {"id": edge.id, "from": edge.source, "to": edge.target, "label": edge.label or ""}
+            for edge in laid.edges
+            if not edge.ignored
+        ],
+        "groups": [{"id": group["id"]} for group in groups],
         "packets": packets,
         "showCaptions": show_step_captions,
         "fit": {"tx": 0, "ty": 0, "zoom": 1},
@@ -112,7 +135,7 @@ def render_flow_html(project: Project, scene: FlowScene, duration: float, folder
         nodes=laid.nodes,
         edges=[edge for edge in laid.edges if not edge.ignored],
         packets=packets,
-        groups=_group_labels(scene, laid),
+        groups=groups,
         duration=duration,
         show_step_captions=show_step_captions,
         data_json=Markup(json.dumps(data)),
@@ -235,6 +258,7 @@ def _group_labels(scene: FlowScene, laid) -> list[dict[str, float | str]]:
         anchor = min(members, key=lambda box: (box.x, box.y))
         labels.append(
             {
+                "id": group.id,
                 "text": group.label,
                 "x": anchor.x - anchor.w / 2,
                 "y": max(28, anchor.y - anchor.h / 2 - 18),

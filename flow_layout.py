@@ -175,7 +175,7 @@ def _place(boxes: dict[str, NodeBox], ranks: dict[str, int], direction: str, wid
             columns[rank] = sorted(columns[rank], key=lambda node_id: _barycenter(node_id, positions, preds))
     margin_x = width * 0.08
     margin_y = height * 0.08
-    gap = 28 * scale
+    gap = 60 * scale
     if direction == "left_to_right":
         usable = width - 2 * margin_x
         slot = usable / max(1, len(order))
@@ -260,9 +260,9 @@ def _cubic(x0, y0, c1x, c1y, c2x, c2y, x1, y1, t: float) -> tuple[float, float]:
 
 def _zoom(count: int) -> float:
     if count <= 1:
-        return 1.8
-    zoom = 1.8 - (count - 1) * (0.4 / 11)
-    return max(1.4, min(1.8, zoom))
+        return 1.5
+    zoom = 1.5 - (count - 1) * (0.25 / 11)
+    return max(1.25, min(1.5, zoom))
 
 
 def summary(result: LayoutResult) -> dict:

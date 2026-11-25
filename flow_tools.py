@@ -79,6 +79,9 @@ def validate_flow_payload(raw: str | dict) -> tuple[FlowSpec | None, list[str], 
         for edge_id in (step.get("reveal_edges") or []) + (step.get("send_packets") or []):
             if edge_id not in known_edges:
                 errors.append(f"steps[{index}] references missing edge {edge_id}")
+    mode = data.get("camera_mode", "guided")
+    if mode not in ("guided", "static"):
+        errors.append("camera_mode must be guided or static")
     if errors:
         return None, errors, warnings
     try:

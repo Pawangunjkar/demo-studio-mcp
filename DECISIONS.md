@@ -2,6 +2,12 @@
 
 Deviations from the build spec, and v1 → v2 translations. Newest notes are at the top of each section.
 
+## Polish pass
+
+- Card width is measured in the page after `document.fonts.ready`, before `window.__ready`. Python still places ranks; the page replaces widths and spreads columns with a 60px gap at 1080p.
+- Guided overview is a fit transform (everything centered, never zoomed past 1x, 8% margin when the diagram is larger than the frame). Static mode is the identity transform for the whole scene, which is what the visual test checks.
+- Step zoom is 1.25x–1.5x. The opening hold is `max(0.8s, first step time)`. The last 1.2s eases back to the fit view.
+
 ## Environment
 
 - `uv pip index versions mcp` is not a command in uv 0.11.28. Latest `mcp` was read from PyPI instead: **2.3.0** (highest 2.x; 2.0.0 through 2.3.0 exist). Dependency stays `mcp[cli]>=2.3,<3`.
