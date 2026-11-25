@@ -1,0 +1,67 @@
+[project]
+name = "demo-studio-mcp"
+version = "1.0.0"
+description = "MCP server that plans, animates, narrates and renders software demo videos — flow diagrams, annotated screenshots, web recordings, TTS and FFmpeg composition"
+requires-python = ">=3.10"
+authors = [
+    { name = "Pawan Gunjkar", email = "pawangunjkar@gmail.com" }
+]
+readme = "README.md"
+license = { text = "MIT" }
+keywords = ["mcp", "model-context-protocol", "video", "demo", "ffmpeg", "playwright", "tts", "storyboard"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Software Development :: Libraries",
+]
+
+dependencies = [
+    "mcp[cli]>=2.3,<3",
+    "pydantic>=2.12",
+    "playwright>=1.65",
+    "edge-tts>=7.3",
+    "pillow>=11",
+    "imageio-ffmpeg>=0.6",
+    "jinja2>=3.1",
+    "httpx>=0.28",
+]
+
+[project.scripts]
+demo-studio-mcp = "server:main"
+
+[project.urls]
+Homepage = "https://github.com/Pawangunjkar/demo-studio-mcp"
+Repository = "https://github.com/Pawangunjkar/demo-studio-mcp"
+Issues = "https://github.com/Pawangunjkar/demo-studio-mcp/issues"
+Documentation = "https://github.com/Pawangunjkar/demo-studio-mcp#readme"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+
+[tool.hatch.build.targets.wheel.force-include]
+"server.py" = "server.py"
+"credential_store.py" = "credential_store.py"
+"binaries.py" = "binaries.py"
+"models.py" = "models.py"
+"project_store.py" = "project_store.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "server.py",
+    "credential_store.py",
+    "binaries.py",
+    "models.py",
+    "project_store.py",
+    "README.md",
+    "LICENSE",
+]

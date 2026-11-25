@@ -1,0 +1,90 @@
+"""
+Stdio transport test for Demo Studio MCP.
+
+Author: Pawan Gunjkar (pawangunjkar@gmail.com)
+
+Starts server.py and checks that every stdout line is JSON-RPC.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class StdioTests(unittest.TestCase):
+    def test_initialize_and_tools_list_are_json(self):
+        home = tempfile.mkdtemp(prefix="demo-studio-stdio-")
+        env = os.environ.copy()
+        env["DEMO_STUDIO_HOME"] = home
+        env["DEMO_STUDIO_CACHE_DIR"] = str(Path(home) / "creds")
+        env["MCP_TRANSPORT"] = "stdio"
+        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        python = ROOT / ".venv" / "Scripts" / "python.exe"
+        if not python.is_file():
+            python = Path(sys.executable)
+        process = subprocess.Popen(
+            [str(python), str(ROOT / "server.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=str(ROOT),
+            env=env,
+            text=True,
+            encoding="utf-8",
+        )
+        messages = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "demo-test", "version": "0.0.1"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ]
+        payload = "".join(json.dumps(message) + "\n" for message in messages)
+        try:
+            stdout, stderr = process.communicate(payload, timeout=25)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout, stderr = process.communicate()
+            self.fail(f"server timed out\nstderr:\n{stderr}")
+        lines = [line for line in stdout.splitlines() if line.strip()]
+        self.assertTrue(lines, f"no stdout\nstderr:\n{stderr}")
+        parsed = []
+        for line in lines:
+            try:
+                parsed.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                self.fail(f"stdout line is not JSON: {line!r} ({exc})\nstderr:\n{stderr}")
+        init = next(item for item in parsed if item.get("id") == 1)
+        self.assertIn("result", init, stderr)
+        self.assertEqual(init["result"]["serverInfo"]["name"], "demo-studio")
+        tools = next(item for item in parsed if item.get("id") == 2)
+        names = [tool["name"] for tool in tools["result"]["tools"]]
+        for required in (
+            "demo_check_environment",
+            "demo_set_tts_credentials",
+            "demo_list_voices",
+            "demo_create_project",
+            "demo_list_projects",
+            "demo_get_project",
+            "demo_delete_project",
+        ):
+            self.assertIn(required, names)
+
+
+if __name__ == "__main__":
+    unittest.main()
