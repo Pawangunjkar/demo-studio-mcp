@@ -41,7 +41,7 @@ The project name in `pyproject.toml` is `demo-studio-mcp`. After publish:
 uvx demo-studio-mcp
 ```
 
-`smithery.yaml` currently launches `uvx pawangunjkar-demo-studio-mcp`. If the PyPI project stays `demo-studio-mcp`, change that `args` entry to match before submitting to Smithery, or publish the distribution under the prefixed name.
+`smithery.yaml` launches `uvx demo-studio-mcp`, the same name as this package.
 
 ---
 

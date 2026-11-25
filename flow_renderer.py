@@ -52,7 +52,22 @@ def render_title_html(project: Project, scene: TitleScene, duration: float, fold
     return _write_html(folder, html)
 
 
-def render_flow_html(project: Project, scene: FlowScene, duration: float, folder: Path) -> Path:
+def camera_pose(cx: float, cy: float, box_w: float, box_h: float, zoom: float, frame_w: int, frame_h: int) -> dict[str, float]:
+    """Place a node at the frame center without cutting its box off.
+
+    The transform is translate(tx, ty) scale(z) with origin at 0, 0, so the
+    node center lands on (z * cx + tx, z * cy + ty).
+    """
+    limit = min(zoom, frame_w * 0.9 / max(box_w, 1), frame_h * 0.9 / max(box_h, 1))
+    scale = max(1.0, limit)
+    return {
+        "tx": round(frame_w / 2 - scale * cx, 2),
+        "ty": round(frame_h / 2 - scale * cy, 2),
+        "zoom": round(scale, 3),
+    }
+
+
+def render_flow_html(project: Project, scene: FlowScene, duration: float, folder: Path, show_step_captions: bool = True) -> Path:
     settings = project.settings
     theme = scene.theme_override or settings.theme
     laid = layout_flow(scene.flow_spec, settings.resolution[0], settings.resolution[1])
@@ -80,8 +95,14 @@ def render_flow_html(project: Project, scene: FlowScene, duration: float, folder
         "height": laid.height,
         "duration": duration,
         "steps": steps,
-        "cameras": {key: {"cx": cam.cx, "cy": cam.cy, "zoom": cam.zoom} for key, cam in laid.cameras.items()},
+        "cameras": {
+            box.id: camera_pose(box.x, box.y, box.w, box.h, laid.cameras[box.id].zoom, laid.width, laid.height)
+            for box in laid.nodes
+        },
+        "nodes": [{"id": box.id, "x": box.x, "y": box.y} for box in laid.nodes],
         "packets": packets,
+        "showCaptions": show_step_captions,
+        "fit": {"tx": 0, "ty": 0, "zoom": 1},
     }
     html = ENV.get_template("flow_diagram.html.j2").render(
         css=Markup(_css(theme, settings.brand)),
@@ -91,7 +112,9 @@ def render_flow_html(project: Project, scene: FlowScene, duration: float, folder
         nodes=laid.nodes,
         edges=[edge for edge in laid.edges if not edge.ignored],
         packets=packets,
+        groups=_group_labels(scene, laid),
         duration=duration,
+        show_step_captions=show_step_captions,
         data_json=Markup(json.dumps(data)),
     )
     return _write_html(folder, html)
@@ -201,6 +224,24 @@ def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress) 
             page.wait_for_function("() => window.__ready === true", timeout=10000)
             proc.stdin.write(page.screenshot(type="png"))
         browser.close()
+
+
+def _group_labels(scene: FlowScene, laid) -> list[dict[str, float | str]]:
+    labels = []
+    for group in scene.flow_spec.groups:
+        members = [box for box in laid.nodes if box.group == group.id]
+        if not members:
+            continue
+        anchor = min(members, key=lambda box: (box.x, box.y))
+        labels.append(
+            {
+                "text": group.label,
+                "x": anchor.x - anchor.w / 2,
+                "y": max(28, anchor.y - anchor.h / 2 - 18),
+                "color": group.color or "var(--accent)",
+            }
+        )
+    return labels
 
 
 def _write_html(folder: Path, html: str) -> Path:

@@ -34,7 +34,7 @@ startCommand:
   commandFunction: |-
     (config) => ({
       command: 'uvx',
-      args: ['pawangunjkar-demo-studio-mcp'],
+      args: ['demo-studio-mcp'],
       env: Object.fromEntries(
         Object.entries(config).filter(([_, v]) => v != null && v !== '')
       )

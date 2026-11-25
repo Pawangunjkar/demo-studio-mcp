@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-11-25
+
+### Changed
+
+- Subtitles are no longer burned into the video by default. The narration is heard, the diagram keeps its own labels, and an `.srt` sidecar is still written. Set `burn_subtitles` to true only when the video must be watched muted.
+
+### Fixed
+
+- Burned captions stay a small lower-third. The ASS script uses the real frame size, so the type is no longer scaled up several times.
+- Caption cues keep the script's punctuation and never join the end of one sentence to the start of the next.
+- The flow camera centers the focused node. It no longer leaves that node in the corner or off screen.
+- A flow scene shows either its short step-caption pill or burned subtitles, not both.
+- An active node keeps a pulsing glow until the next step activates other nodes.
+
 ## [1.0.0] - 2026-11-25
 
 ### Added

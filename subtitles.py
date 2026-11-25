@@ -34,16 +34,61 @@ def split_sentences(text: str) -> list[str]:
     return parts or [cleaned]
 
 
+def align_words_to_script(script: str, words: list[WordTiming]) -> list[WordTiming]:
+    """Give each script token, including its punctuation, a TTS word time.
+
+    Matching ignores case and punctuation. Extra TTS words are skipped.
+    A script token with no match gets a time between its neighbors.
+    """
+    tokens = re.findall(r"\S+", (script or "").strip())
+    if not tokens:
+        return []
+    if not words:
+        return [
+            WordTiming(text=token, start_sec=index * 0.3, end_sec=(index + 1) * 0.3, estimated=True)
+            for index, token in enumerate(tokens)
+        ]
+    assigned: list[tuple[float, float] | None] = [None] * len(tokens)
+    cursor = 0
+    for index, token in enumerate(tokens):
+        bare = _bare(token)
+        if not bare:
+            continue
+        while cursor < len(words):
+            heard = _bare(words[cursor].text)
+            if heard == bare:
+                assigned[index] = (words[cursor].start_sec, words[cursor].end_sec)
+                cursor += 1
+                break
+            upcoming = False
+            for later in tokens[index : index + 6]:
+                if _bare(later) == heard and _bare(later):
+                    upcoming = True
+                    break
+            if upcoming:
+                break
+            cursor += 1
+    _fill_gaps(assigned, words)
+    return [
+        WordTiming(text=token, start_sec=assigned[index][0], end_sec=assigned[index][1], estimated=words[0].estimated)
+        for index, token in enumerate(tokens)
+        if assigned[index] is not None
+    ]
+
+
 def sentence_start_times(text: str, words: list[WordTiming], duration: float) -> list[float]:
     """When the first word of each narration sentence starts."""
     sentences = split_sentences(text)
     if not sentences:
         return []
     if words:
+        aligned = words
+        if any(token.endswith((".", "!", "?")) for token in re.findall(r"\S+", text or "")):
+            aligned = align_words_to_script(text, words)
         cursor = 0
         times: list[float] = []
         for sentence in sentences:
-            times.append(words[min(cursor, len(words) - 1)].start_sec)
+            times.append(aligned[min(cursor, len(aligned) - 1)].start_sec)
             cursor += max(1, len(sentence.split()))
         return times
     total = sum(max(1, len(sentence)) for sentence in sentences)
@@ -67,8 +112,12 @@ def step_time(at_sentence: int | None, at_time: float | None, sentence_times: li
     return min(duration, at_sentence * 2.0)
 
 
-def cues_from_words(words: list[WordTiming]) -> list[Cue]:
-    """At most 42 characters per line, 2 lines, and 6 seconds."""
+def cues_from_words(words: list[WordTiming], max_seconds: float = 6.0) -> list[Cue]:
+    """At most 42 characters per line, 2 lines, and max_seconds.
+
+    A cue always ends at sentence punctuation, so it never holds the end of
+    one sentence and the start of the next.
+    """
     cues: list[Cue] = []
     bucket: list[WordTiming] = []
 
@@ -76,18 +125,17 @@ def cues_from_words(words: list[WordTiming]) -> list[Cue]:
         if not bucket:
             return
         start = bucket[0].start_sec
-        end = min(bucket[-1].end_sec, start + 6.0)
+        end = min(bucket[-1].end_sec, start + max_seconds)
         cues.append(Cue(start, max(end, start + 0.3), _wrap_words(bucket)))
         bucket.clear()
 
     for word in words:
-        if bucket and word.end_sec - bucket[0].start_sec > 6.0:
+        if bucket and word.end_sec - bucket[0].start_sec > max_seconds:
             flush()
-        trial = bucket + [word]
-        if bucket and not _fits(trial):
+        if bucket and not _fits(bucket + [word]):
             flush()
         bucket.append(word)
-        if word.text.endswith((".", "!", "?")) and sum(len(item.text) for item in bucket) >= 18:
+        if word.text.rstrip().endswith((".", "!", "?")):
             flush()
     flush()
     return cues
@@ -134,8 +182,77 @@ def write_vtt(cues: list[Cue]) -> str:
 
 
 def write_ass(words: list[WordTiming], width: int, height: int) -> str:
-    """ASS karaoke. \\k durations are centiseconds."""
-    font_size = max(18, round(42 * height / 1080))
+    """ASS karaoke. \\k durations are centiseconds. PlayRes matches the video."""
+    cues = cues_from_words(words, max_seconds=3.5)
+    events = []
+    for cue in cues:
+        cue_words = [word for word in words if word.start_sec >= cue.start_sec - 0.001 and word.end_sec <= cue.end_sec + 0.05]
+        if not cue_words:
+            continue
+        pieces = []
+        for word in cue_words:
+            centi = max(1, int(round((word.end_sec - word.start_sec) * 100)))
+            pieces.append(f"{{\\k{centi}}}{word.text}")
+        events.append(f"Dialogue: 0,{_ass_ts(cue.start_sec)},{_ass_ts(cue.end_sec)},Default,,0,0,0,,{' '.join(pieces)}")
+    return _ass_document(width, height, "word_highlight", events)
+
+
+def write_lower_third_ass(cues: list[Cue], width: int, height: int) -> str:
+    """Small lower-third captions. Font size and margins are real output pixels."""
+    events = [
+        f"Dialogue: 0,{_ass_ts(cue.start_sec)},{_ass_ts(cue.end_sec)},Default,,0,0,0,,{cue.text.replace(chr(10), chr(92) + 'N')}"
+        for cue in cues
+    ]
+    return _ass_document(width, height, "lower_third", events)
+
+
+def shift_cues(cues: list[Cue], offset: float) -> list[Cue]:
+    return [Cue(cue.start_sec + offset, cue.end_sec + offset, cue.text) for cue in cues]
+
+
+def _bare(text: str) -> str:
+    return re.sub(r"[^\w']+", "", text or "").casefold()
+
+
+def _fill_gaps(assigned: list[tuple[float, float] | None], words: list[WordTiming]) -> None:
+    known = [index for index, item in enumerate(assigned) if item is not None]
+    if not known:
+        start = words[0].start_sec
+        span = max(0.2, words[-1].end_sec - start)
+        step = span / max(1, len(assigned))
+        for index in range(len(assigned)):
+            assigned[index] = (start + index * step, start + (index + 1) * step)
+        return
+    for index, item in enumerate(assigned):
+        if item is not None:
+            continue
+        previous = max((slot for slot in known if slot < index), default=None)
+        following = min((slot for slot in known if slot > index), default=None)
+        if previous is not None and following is not None:
+            left = assigned[previous][1]
+            right = assigned[following][0]
+            slots = following - previous
+            begin = left + (right - left) * (index - previous - 1) / slots
+            end = left + (right - left) * (index - previous) / slots
+            assigned[index] = (begin, max(end, begin + 0.05))
+        elif previous is not None:
+            duration = max(0.05, assigned[previous][1] - assigned[previous][0])
+            begin = assigned[previous][1] + duration * (index - previous - 1)
+            assigned[index] = (begin, begin + duration)
+        else:
+            assert following is not None
+            duration = max(0.05, assigned[following][1] - assigned[following][0])
+            end = assigned[following][0] - duration * (following - index - 1)
+            assigned[index] = (end - duration, end)
+
+
+def _ass_document(width: int, height: int, style: str, events: list[str]) -> str:
+    font_size = max(16, round(height * 0.032))
+    margin_v = max(12, round(height * 0.04))
+    if style == "word_highlight":
+        look = f"Style: Default,Inter,{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H73000000,0,0,0,0,100,100,0,0,1,1,0,2,40,40,{margin_v},1"
+    else:
+        look = f"Style: Default,Inter,{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H73000000,0,0,0,0,100,100,0,0,3,1,0,2,40,40,{margin_v},1"
     header = "\n".join(
         [
             "[Script Info]",
@@ -148,31 +265,14 @@ def write_ass(words: list[WordTiming], width: int, height: int) -> str:
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
             "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
             "MarginR, MarginV, Encoding",
-            f"Style: Default,Arial,{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,60,1",
+            look,
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         ]
     )
-    events = []
-    for cue_words in _groups_for_ass(words):
-        if not cue_words:
-            continue
-        pieces = []
-        for word in cue_words:
-            centi = max(1, int(round((word.end_sec - word.start_sec) * 100)))
-            pieces.append(f"{{\\k{centi}}}{word.text}")
-        text = " ".join(pieces)
-        events.append(
-            "Dialogue: 0,"
-            f"{_ass_ts(cue_words[0].start_sec)},{_ass_ts(cue_words[-1].end_sec)},Default,,0,0,0,,{text}"
-        )
     body = "\n".join(events)
     return header + ("\n" + body + "\n" if body else "\n")
-
-
-def shift_cues(cues: list[Cue], offset: float) -> list[Cue]:
-    return [Cue(cue.start_sec + offset, cue.end_sec + offset, cue.text) for cue in cues]
 
 
 def _fits(words: list[WordTiming]) -> bool:
@@ -200,19 +300,6 @@ def _lines(words: list[WordTiming]) -> list[str]:
     if current:
         lines.append(current)
     return lines
-
-
-def _groups_for_ass(words: list[WordTiming]) -> list[list[WordTiming]]:
-    groups: list[list[WordTiming]] = []
-    bucket: list[WordTiming] = []
-    for word in words:
-        if bucket and (word.end_sec - bucket[0].start_sec > 6 or not _fits(bucket + [word])):
-            groups.append(bucket)
-            bucket = []
-        bucket.append(word)
-    if bucket:
-        groups.append(bucket)
-    return groups
 
 
 def _parse_blocks(text: str) -> list[Cue]:

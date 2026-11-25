@@ -187,14 +187,8 @@ def build_loudnorm_script() -> str:
 
 
 def caption_style(style: str, height: int) -> str:
-    font = max(18, round(42 * height / 1080))
-    if style == "word_highlight":
-        return "ass=captions.ass"
-    return (
-        f"subtitles=captions.srt:force_style='FontName=Arial,FontSize={font},"
-        "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,"
-        "BorderStyle=3,Outline=2,Shadow=0,Alignment=2,MarginV=60'"
-    )
+    del style, height
+    return "ass=captions.ass"
 
 
 def build_caption_command(
@@ -208,7 +202,7 @@ def build_caption_command(
 ) -> tuple[list[str], str]:
     """Copy the caption beside the output and refer to it by bare name."""
     workdir.mkdir(parents=True, exist_ok=True)
-    name = "captions.ass" if style == "word_highlight" else "captions.srt"
+    name = "captions.ass"
     target = workdir / name
     if caption_source.resolve() != target.resolve():
         shutil.copyfile(caption_source, target)

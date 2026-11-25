@@ -15,7 +15,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from models import WordTiming  # noqa: E402
-from subtitles import cues_from_words, parse_srt, parse_vtt, write_ass, write_srt, write_vtt  # noqa: E402
+from subtitles import (  # noqa: E402
+    align_words_to_script,
+    cues_from_words,
+    parse_srt,
+    parse_vtt,
+    write_ass,
+    write_srt,
+    write_vtt,
+)
 
 
 def _words(text: str, step: float = 0.4) -> list[WordTiming]:
@@ -50,6 +58,31 @@ class SubtitleTests(unittest.TestCase):
             for line in cue.text.splitlines():
                 self.assertLessEqual(len(line), 42)
             self.assertLessEqual(len(cue.text.splitlines()), 2)
+
+    def test_alignment_keeps_sentence_punctuation(self):
+        script = "Alpha one. Beta two. Gamma three."
+        heard = _words("Alpha one Beta two Gamma three", step=0.3)
+        aligned = align_words_to_script(script, heard)
+        cues = cues_from_words(aligned)
+        self.assertGreaterEqual(len(cues), 3)
+        for cue in cues:
+            self.assertTrue(cue.text.rstrip().endswith("."))
+            self.assertLessEqual(len(cue.text.splitlines()), 2)
+            for line in cue.text.splitlines():
+                self.assertLessEqual(len(line), 42)
+            self.assertLessEqual(cue.end_sec - cue.start_sec, 6.05)
+        blob = " ".join(cue.text.replace("\n", " ") for cue in cues)
+        self.assertIn("Alpha one.", blob)
+        for cue in cues:
+            parts = [part for part in cue.text.replace("\n", " ").split(".") if part.strip()]
+            self.assertLessEqual(len(parts), 1)
+
+    def test_alignment_tolerates_extra_and_missing_words(self):
+        extra = align_words_to_script("One two.", _words("One extra two"))
+        self.assertEqual([word.text for word in extra], ["One", "two."])
+        missing = align_words_to_script("One two three.", _words("One three"))
+        self.assertEqual([word.text for word in missing], ["One", "two", "three."])
+        self.assertEqual(len({(round(word.start_sec, 3), round(word.end_sec, 3)) for word in missing}), 3)
 
     def test_ass_karaoke_has_k_tags(self):
         ass = write_ass(_words("Hello world"), 1920, 1080)

@@ -76,6 +76,7 @@ Do this in order:
 3. Write narration at about 130 words per minute. One idea per sentence. Do not use jargon you have not just explained.
 4. Plan the scenes: an intro title, one flow diagram per key flow, a screenshot or web recording per UI moment, and an outro.
 5. Show the plan as a numbered list. Then call demo_create_project and the demo_add_* tools in that order. Call demo_preview_frame on each flow scene before demo_render_project.
+6. Leave burn_subtitles at its default, false. The voice carries the explanation. The SRT sidecar is still written. Burn captions only when the video must be watched muted.
 """
 
     @mcp.prompt()
@@ -99,9 +100,9 @@ Do this in order:
                 {"id": "e3", "from": "svc", "to": "db", "label": "SQL", "packets": 1},
             ],
             "steps": [
-                {"at": {"sentence": 0}, "activate": ["client"], "camera": "client", "caption": "A user clicks Place Order."},
-                {"at": {"sentence": 1}, "activate": ["api"], "reveal_edges": ["e1"], "send_packets": ["e1"], "camera": "api"},
-                {"at": {"sentence": 2}, "activate": ["svc", "db"], "reveal_edges": ["e2", "e3"], "send_packets": ["e2", "e3"], "camera": "svc"},
+                {"at": {"sentence": 0}, "activate": ["client"], "camera": "client", "caption": "Place order"},
+                {"at": {"sentence": 1}, "activate": ["api"], "reveal_edges": ["e1"], "send_packets": ["e1"], "camera": "api", "caption": "Gateway"},
+                {"at": {"sentence": 2}, "activate": ["svc", "db"], "reveal_edges": ["e2", "e3"], "send_packets": ["e2", "e3"], "camera": "svc", "caption": "Stored"},
             ],
         }
         return f"""Design one animated architecture diagram for this system:
@@ -113,6 +114,7 @@ Output one FlowSpec JSON object:
 - unique node and edge ids
 - icons from this set: browser, gateway, server, database, queue, cloud, user, lock, cache, function, generic
 - 3 to 6 steps aligned to narration sentences (at.sentence is zero-based)
+- step captions are optional and only 2 to 6 words, such as "Order saved". Put the explanation in the narration, not on screen. Leave caption off when the diagram labels are enough.
 - the last step stays on screen until the scene ends
 
 Call demo_validate_flow_spec before demo_add_flow_diagram_scene.

@@ -7,29 +7,41 @@
   html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: var(--bg); color: var(--text); font-family: {{ font }}; }
   svg { width: 100%; height: 100%; }
   .node-card { fill: var(--card); stroke: var(--line); }
-  .node-label { fill: var(--text); font-size: {{ (height * 0.028)|round }}px; font-weight: 650; }
-  .node-sub { fill: var(--muted); font-size: {{ (height * 0.02)|round }}px; }
-  .node { color: var(--accent); }
+  .node-label { fill: var(--text); font-size: {{ [22, (height * 0.024)|round]|max }}px; font-weight: 650; }
+  .node-sub { fill: var(--muted); font-size: {{ [14, (height * 0.018)|round]|max }}px; }
+  .group-label { font-size: {{ [14, (height * 0.018)|round]|max }}px; font-weight: 650; }
   .edge { fill: none; stroke: var(--accent); stroke-width: 3; }
-  .edge-label { fill: var(--muted); font-size: {{ (height * 0.018)|round }}px; }
+  .edge-label { fill: var(--text); font-size: {{ [14, (height * 0.017)|round]|max }}px; }
   .packet { fill: var(--primary); }
-  #caption { position: absolute; left: 6%; right: 6%; bottom: 36px; text-align: center; color: var(--text); background: var(--caption-bg); border-radius: 12px; padding: 12px 18px; font-size: {{ (height * 0.028)|round }}px; opacity: 0; }
+  #caption {
+    position: absolute; left: 50%; top: 3.2%; transform: translateX(-50%);
+    max-width: 70%; text-align: center; color: var(--text); background: var(--card);
+    border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px;
+    font-size: {{ [14, (height * 0.026)|round]|max }}px; line-height: 1.2;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    opacity: 0; display: {{ "block" if show_step_captions else "none" }};
+  }
 </style>
 </head>
 <body>
   {% include "icons.svg.j2" %}
   <svg id="surface" viewBox="0 0 {{ width }} {{ height }}">
     <g id="camera">
+      {% for group in groups %}
+      <text class="group-label" x="{{ group.x }}" y="{{ group.y }}" fill="{{ group.color }}">{{ group.text }}</text>
+      {% endfor %}
       {% for edge in edges %}
       <path id="edge-{{ edge.id }}" class="edge" d="{{ edge.d }}" style="opacity:0"></path>
       {% if edge.label %}<text id="label-{{ edge.id }}" class="edge-label" x="{{ edge.label_x }}" y="{{ edge.label_y }}" text-anchor="middle" style="opacity:0">{{ edge.label }}</text>{% endif %}
       {% endfor %}
       {% for node in nodes %}
       <g id="node-{{ node.id }}" class="node" style="opacity:0">
-        <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="16"></rect>
-        <use href="#icon-{{ node.icon }}" x="{{ node.x - node.w/2 + 16 }}" y="{{ node.y - 16 }}" width="32" height="32" color="var(--accent)"></use>
-        <text class="node-label" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y - (8 if node.subtitle else 0) }}">{{ node.label }}</text>
-        {% if node.subtitle %}<text class="node-sub" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y + 18 }}">{{ node.subtitle }}</text>{% endif %}
+        <g class="halo" id="halo-{{ node.id }}">
+          <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="16"></rect>
+          <use href="#icon-{{ node.icon }}" x="{{ node.x - node.w/2 + 16 }}" y="{{ node.y - 16 }}" width="32" height="32"></use>
+          <text class="node-label" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y - (8 if node.subtitle else 0) }}">{{ node.label }}</text>
+          {% if node.subtitle %}<text class="node-sub" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y + 18 }}">{{ node.subtitle }}</text>{% endif %}
+        </g>
       </g>
       {% endfor %}
       {% for packet in packets %}
@@ -51,8 +63,10 @@
     }
     DATA.steps.forEach((step) => {
       step.activate.forEach((id, index) => {
-        master.to("#node-" + id, {opacity: 1, scale: 1, duration: 0.5, ease: "power2.out", transformOrigin: "center"}, step.t + index * 0.15);
-        master.to("#node-" + id, {scale: 1.02, duration: 0.35, yoyo: true, repeat: 1}, step.t + 0.5);
+        master.fromTo("#node-" + id,
+          {opacity: 0, scale: 0.92},
+          {opacity: 1, scale: 1, duration: 0.5, ease: "power2.out", transformOrigin: "center center"},
+          step.t + index * 0.15);
       });
       step.reveal_edges.forEach((id) => {
         const len = edgeLen(id);
@@ -61,23 +75,76 @@
         const label = document.getElementById("label-" + id);
         if (label) master.to(label, {opacity: 1, duration: 0.3}, step.t + 0.4);
       });
-      if (step.camera && DATA.cameras[step.camera]) {
-        const cam = DATA.cameras[step.camera];
-        master.to("#camera", {
-          x: DATA.width / 2 - cam.cx,
-          y: DATA.height / 2 - cam.cy,
-          scale: cam.zoom,
-          transformOrigin: cam.cx + "px " + cam.cy + "px",
-          duration: 0.8,
-          ease: "power2.inOut"
-        }, step.t);
-      }
     });
     master.to({}, {duration: DATA.duration});
+    function ease(u) {
+      return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+    }
+    function cameraPose(t) {
+      let prev = {t: 0, tx: 0, ty: 0, zoom: 1};
+      for (const step of DATA.steps) {
+        const target = (step.camera && DATA.cameras[step.camera]) ? DATA.cameras[step.camera] : DATA.fit;
+        const next = {t: step.t, tx: target.tx, ty: target.ty, zoom: target.zoom};
+        if (t < next.t) return {tx: prev.tx, ty: prev.ty, zoom: prev.zoom};
+        const span = 0.8;
+        if (t >= next.t + span) { prev = next; continue; }
+        const u = ease((t - next.t) / span);
+        return {
+          tx: prev.tx + (next.tx - prev.tx) * u,
+          ty: prev.ty + (next.ty - prev.ty) * u,
+          zoom: prev.zoom + (next.zoom - prev.zoom) * u
+        };
+      }
+      return {tx: prev.tx, ty: prev.ty, zoom: prev.zoom};
+    }
+    function applyCamera(t) {
+      const pose = cameraPose(t);
+      document.getElementById("camera").setAttribute(
+        "transform", "translate(" + pose.tx + " " + pose.ty + ") scale(" + pose.zoom + ")"
+      );
+    }
+    function activeRanges() {
+      const ranges = [];
+      DATA.steps.forEach((step, index) => {
+        if (!step.activate.length) return;
+        let end = DATA.duration;
+        for (let later = index + 1; later < DATA.steps.length; later += 1) {
+          if (DATA.steps[later].activate.length) { end = DATA.steps[later].t; break; }
+        }
+        step.activate.forEach((id) => ranges.push({id, start: step.t, end}));
+      });
+      return ranges;
+    }
+    const RANGES = activeRanges();
+    function accentColor(alpha) {
+      const raw = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#22D3EE";
+      const hex = raw.replace("#", "");
+      if (hex.length < 6) return "rgba(34,211,238," + alpha + ")";
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+    }
+    function applyGlow(t) {
+      DATA.nodes.forEach((node) => {
+        const halo = document.getElementById("halo-" + node.id);
+        if (!halo) return;
+        const active = RANGES.some((range) => range.id === node.id && t >= range.start && t < range.end);
+        if (!active) {
+          halo.style.filter = "none";
+          halo.removeAttribute("transform");
+          return;
+        }
+        const pulse = 0.5 + 0.5 * Math.abs(Math.sin(((t - RANGES.find((range) => range.id === node.id).start) % 1.2) / 1.2 * Math.PI));
+        halo.style.filter = "drop-shadow(0 0 18px " + accentColor(pulse.toFixed(3)) + ")";
+        halo.setAttribute("transform", "translate(" + node.x + " " + node.y + ") scale(1.02) translate(" + (-node.x) + " " + (-node.y) + ")");
+      });
+    }
     function captionAt(t) {
+      if (!DATA.showCaptions) return "";
       let text = "";
       DATA.steps.forEach((step) => { if (step.t <= t + 0.001 && step.caption) text = step.caption; });
-      return text;
+      return text.length > 60 ? text.slice(0, 59) + "…" : text;
     }
     function placePackets(t) {
       DATA.packets.forEach((packet) => {
@@ -96,6 +163,8 @@
     window.seekTo = function(t) {
       window.__ready = false;
       master.pause(Math.max(0, t));
+      applyCamera(t);
+      applyGlow(t);
       const caption = document.getElementById("caption");
       const text = captionAt(t);
       caption.textContent = text;

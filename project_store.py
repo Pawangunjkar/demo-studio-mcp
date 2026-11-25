@@ -293,6 +293,7 @@ def content_hash(
     scene: Scene,
     voice: str,
     tts_provider: str,
+    show_step_captions: bool = True,
 ) -> str:
     payload = scene.model_dump(mode="json", by_alias=True)
     for key in HASH_EXCLUDE:
@@ -311,6 +312,8 @@ def content_hash(
         "tts_provider": tts_provider,
         "renderer_version": RENDERER_VERSION,
     }
+    if scene.type == "flow":
+        blob["show_step_captions"] = show_step_captions
     raw = json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 

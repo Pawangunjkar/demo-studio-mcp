@@ -45,7 +45,7 @@ Use this server locally for free over `stdio` (`uvx`), or subscribe to the hoste
 
 ### How is this different from screen recorders?
 
-A screen recorder captures whatever is on the desktop. This server builds the demo from a storyboard: flow diagrams are laid out and animated frame by frame, screenshots get a Ken Burns move and callouts, and a web walkthrough is a list of Playwright actions with a visible cursor. Narration timing sets the scene length. Nothing here needs a paid API key. edge-tts is the default voice.
+A screen recorder captures whatever is on the desktop. This server builds the demo from a storyboard: flow diagrams are laid out and animated frame by frame, screenshots get a Ken Burns move and callouts, and a web walkthrough is a list of Playwright actions with a visible cursor. Narration timing sets the scene length. The voice carries the explanation. Subtitles are written to an SRT file and are not burned into the picture unless `burn_subtitles` is true. Nothing here needs a paid API key. edge-tts is the default voice.
 
 In HTTP mode the paths you pass are on the **server's disk**, not the machine where the chat client runs. This version has no upload endpoint. Use stdio when the files live on your computer.
 
@@ -123,7 +123,7 @@ On macOS or Linux, `uv sync` with any Python 3.10+ is enough. On this Windows ma
 ### Smithery
 
 ```bash
-npx -y @smithery/cli install pawangunjkar-demo-studio-mcp --client cursor
+npx -y @smithery/cli install demo-studio-mcp --client cursor
 ```
 
 Smithery reads `smithery.yaml`. Align the `uvx` package name with the published PyPI name before you submit. See `PUBLISHING.md`.
@@ -442,14 +442,14 @@ Returns the PNG path, width, and height.
 | `voice` | Optional. Default is the project voice (`en-US-AriaNeural`) |
 | `tts_provider` | `edge`, `openai`, or `elevenlabs` |
 | `bg_music_path` | Optional music file, copied in, ducked under narration |
-| `burn_subtitles` | Default true |
-| `caption_style` | `lower_third` (default) or `word_highlight` |
+| `burn_subtitles` | Default false. The SRT is always written. Burn only when the video must be watched muted |
+| `caption_style` | `lower_third` (default) or `word_highlight`, used only when burning |
 | `transition_type` | `fade`, `wipeleft`, `slideup`, or `none` |
 | `async_mode` | Default true. Returns a job id immediately |
 | `overwrite` | Default false. Required to replace an existing final file |
 
 ```text
-demo_render_project(project_id="acme-api-3f9a1c", async_mode=true, burn_subtitles=true, transition_type="fade")
+demo_render_project(project_id="acme-api-3f9a1c", async_mode=true, transition_type="fade")
 ```
 
 #### `demo_get_render_status`

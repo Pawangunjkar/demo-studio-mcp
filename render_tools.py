@@ -36,7 +36,17 @@ from flow_renderer import CaptureCancelled, capture_html_png, capture_html_to_mp
 from models import FlowScene, Project, RenderJob, ScreenshotScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
 from project_store import ProjectStore, cache_clip_path, content_hash, fmt_err, fmt_ok
 from screenshot_animator import render_screenshot_html
-from subtitles import Cue, cues_from_transcript, cues_from_words, shift_cues, write_ass, write_srt, write_vtt
+from subtitles import (
+    Cue,
+    align_words_to_script,
+    cues_from_transcript,
+    cues_from_words,
+    shift_cues,
+    write_ass,
+    write_lower_third_ass,
+    write_srt,
+    write_vtt,
+)
 from tts_engine import get_provider, scene_duration, shift_timings, synthesize_to_file
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
@@ -59,9 +69,13 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         project_id: Annotated[str, Field(description=_PROJECT)],
         scene_id: Annotated[str, Field(description="Scene to preview.")],
         timestamp_sec: Annotated[float, Field(description="Time inside the scene, in seconds.")] = 0,
+        burn_subtitles: Annotated[bool, Field(description="Hide the diagram step caption, matching a burned-subtitle render.")] = False,
     ) -> str:
         """
         Render one PNG frame of a title, flow, or screenshot scene.
+
+        burn_subtitles defaults to false. The step-caption pill is hidden only
+        when it is true, so the preview matches the final video.
 
         Example:
             demo_preview_frame(project_id="acme-api-3f9a1c", scene_id="scn_abcd1234", timestamp_sec=0.5)
@@ -73,7 +87,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
                 return fmt_err("preview supports title, flow, and screenshot scenes", "pick one of those scene ids")
             duration = plan_duration(project, scene)
             folder = store.folder_of(project) / "scenes" / scene.scene_id
-            html = _html_for(project, scene, duration, folder)
+            html = _html_for(project, scene, duration, folder, show_step_captions=not burn_subtitles)
             png = folder / f"preview-{int(timestamp_sec * 1000):06d}.png"
             capture_html_png(html, png, project.settings.resolution[0], project.settings.resolution[1], timestamp_sec)
         except Exception as exc:
@@ -90,7 +104,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         voice: Annotated[str | None, Field(description="Voice name. Defaults to the project voice.")] = None,
         tts_provider: Annotated[str | None, Field(description="edge, openai, or elevenlabs.")] = None,
         bg_music_path: Annotated[str | None, Field(description="Optional music file. It is copied into the project.")] = None,
-        burn_subtitles: Annotated[bool, Field(description="Burn captions into the video.")] = True,
+        burn_subtitles: Annotated[bool, Field(description="Burn captions into the picture. Default false. The SRT file is always written.")] = False,
         caption_style: Annotated[str | None, Field(description="lower_third or word_highlight.")] = None,
         transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
         async_mode: Annotated[bool, Field(description="Return a job id immediately when true.")] = True,
@@ -99,13 +113,16 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         ctx: Context | None = None,
     ) -> str:
         """
-        Render the storyboard to an MP4 and SRT.
+        Render the storyboard to an MP4 and an SRT sidecar.
 
-        async_mode=true (the default) returns a job id. Poll demo_get_render_status.
-        async_mode=false renders in this call and reports progress to the client.
+        Subtitles are not burned in by default; the narration is heard and the
+        diagram text is shown. Set burn_subtitles=true only when the video must
+        be watched muted. async_mode=true returns a job id. Poll
+        demo_get_render_status. async_mode=false renders in this call and
+        reports progress to the client.
 
         Example:
-            demo_render_project(project_id="acme-api-3f9a1c", async_mode=true, burn_subtitles=true)
+            demo_render_project(project_id="acme-api-3f9a1c", async_mode=true)
         """
         try:
             project = store.load(project_id)
@@ -243,7 +260,7 @@ def render_storyboard(project: Project, store: ProjectStore, job: RenderJob, pro
     clips: list[Path] = []
     for index, scene in enumerate(project.scenes):
         _check(cancel)
-        digest = content_hash(project, scene, voice, provider_name)
+        digest = content_hash(project, scene, voice, provider_name, show_step_captions=not job.burn_subtitles)
         scene.content_hash = digest
         dest = cache_clip_path(project, scene.scene_id, digest)
         if dest.is_file() and dest.stat().st_size > 0:
@@ -253,7 +270,7 @@ def render_storyboard(project: Project, store: ProjectStore, job: RenderJob, pro
             clips.append(dest)
             continue
         progress("rendering_scenes", 25 + (50 * index / max(1, len(project.scenes))), scene.scene_id)
-        _render_scene(project, scene, dest, voice, cancel, progress)
+        _render_scene(project, scene, dest, voice, cancel, progress, show_step_captions=not job.burn_subtitles)
         scene.clip_path = dest.relative_to(project.folder).as_posix()
         scene.status = "rendered"
         rendered += 1
@@ -298,13 +315,15 @@ def plan_duration(project: Project, scene) -> float:
 def _prepare_audio(project, scene, provider, voice: str, provider_name: str) -> None:
     settings = project.settings
     if scene.narration_source == "imported":
-        if scene.transcript_path:
+        if scene.transcript_path and not scene.word_timings:
             cues = _read_cues(project, scene)
             scene.word_timings = [
                 WordTiming(text=part, start_sec=cue.start_sec, end_sec=cue.end_sec, estimated=True)
                 for cue in cues
                 for part in cue.text.split()
-            ] or scene.word_timings
+            ]
+        if scene.narration_script and scene.word_timings:
+            scene.word_timings = align_words_to_script(scene.narration_script, scene.word_timings)
         return
     if not scene.narration_script:
         scene.narration_source = "none"
@@ -314,17 +333,20 @@ def _prepare_audio(project, scene, provider, voice: str, provider_name: str) -> 
     path = Path(project.folder) / relative
     if not path.is_file():
         words = synthesize_to_file(provider, scene.narration_script, voice, path)
-        scene.word_timings = shift_timings(words, settings.scene_padding_before_sec)
+        scene.word_timings = shift_timings(align_words_to_script(scene.narration_script, words), settings.scene_padding_before_sec)
     elif not scene.word_timings:
         duration = probe_duration(path)
         from tts_engine import estimate_timings
 
-        scene.word_timings = shift_timings(estimate_timings(scene.narration_script, duration), settings.scene_padding_before_sec)
+        estimated = align_words_to_script(scene.narration_script, estimate_timings(scene.narration_script, duration))
+        scene.word_timings = shift_timings(estimated, settings.scene_padding_before_sec)
+    else:
+        scene.word_timings = align_words_to_script(scene.narration_script, scene.word_timings)
     scene.audio_path = relative
     scene.narration_source = "tts"
 
 
-def _render_scene(project, scene, dest: Path, voice: str, cancel, progress) -> None:
+def _render_scene(project, scene, dest: Path, voice: str, cancel, progress, show_step_captions: bool = True) -> None:
     duration = scene.duration_sec or plan_duration(project, scene)
     folder = Path(project.folder) / "scenes" / scene.scene_id
     folder.mkdir(parents=True, exist_ok=True)
@@ -332,7 +354,7 @@ def _render_scene(project, scene, dest: Path, voice: str, cancel, progress) -> N
     width, height = project.settings.resolution
     fps = project.settings.fps
     if isinstance(scene, (TitleScene, FlowScene, ScreenshotScene)):
-        html = _html_for(project, scene, duration, folder)
+        html = _html_for(project, scene, duration, folder, show_step_captions=show_step_captions)
         silent = folder / "silent.mp4"
         capture_html_to_mp4(
             html,
@@ -356,11 +378,11 @@ def _render_scene(project, scene, dest: Path, voice: str, cancel, progress) -> N
         raise RenderCancelled()
 
 
-def _html_for(project, scene, duration: float, folder: Path) -> Path:
+def _html_for(project, scene, duration: float, folder: Path, show_step_captions: bool = True) -> Path:
     if isinstance(scene, TitleScene):
         return render_title_html(project, scene, duration, folder)
     if isinstance(scene, FlowScene):
-        return render_flow_html(project, scene, duration, folder)
+        return render_flow_html(project, scene, duration, folder, show_step_captions=show_step_captions)
     if isinstance(scene, ScreenshotScene):
         return render_screenshot_html(project, scene, duration, folder)
     raise RuntimeError(f"no HTML preview for {scene.type}")
@@ -509,7 +531,7 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
             "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", str(mastered),
         ]
         run_ffmpeg(cmd, log, max(90, total * 4 + 60))
-    cues = _timeline_cues(project, durations, transition, gap)
+    cues = _timeline_cues(project, durations, transition, gap, max_seconds=6.0)
     srt_path = work / f"{slug}-{render_id}.srt"
     srt_path.write_text(write_srt(cues), encoding="utf-8")
     vtt_path = None
@@ -518,11 +540,16 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
         vtt_path.write_text(write_vtt(cues), encoding="utf-8")
     if job.burn_subtitles and cues:
         style = job.caption_style or "lower_third"
-        caption_src = srt_path
+        caption_src = work / f"{slug}-{render_id}.ass"
         if style == "word_highlight":
             words = _timeline_words(project, durations, transition, gap)
-            caption_src = work / f"{slug}-{render_id}.ass"
             caption_src.write_text(write_ass(words, settings.resolution[0], settings.resolution[1]), encoding="utf-8")
+        else:
+            burn_cues = _timeline_cues(project, durations, transition, gap, max_seconds=3.5)
+            caption_src.write_text(
+                write_lower_third_ass(burn_cues, settings.resolution[0], settings.resolution[1]),
+                encoding="utf-8",
+            )
         cmd, _graph = build_caption_command(
             ffmpeg, mastered, caption_src, work, style, settings.resolution[1], final_mp4
         )
@@ -532,14 +559,14 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
     return {"mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None, "cached": 0, "rendered": 0}
 
 
-def _timeline_cues(project, durations, transition, gap) -> list[Cue]:
+def _timeline_cues(project, durations, transition, gap, max_seconds: float = 6.0) -> list[Cue]:
     starts = scene_start_times(durations, transition, gap)
     cues: list[Cue] = []
     for scene, start in zip(project.scenes, starts):
-        if scene.narration_source == "imported" and scene.transcript_path:
+        if scene.narration_source == "imported" and scene.transcript_path and not scene.narration_script:
             local = _read_cues(project, scene)
         else:
-            local = cues_from_words(scene.word_timings)
+            local = cues_from_words(scene.word_timings, max_seconds=max_seconds)
         cues.extend(shift_cues(local, start))
     return cues
 

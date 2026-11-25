@@ -24,6 +24,7 @@ from ffmpeg_composer import (  # noqa: E402
     build_xfade_script,
     write_concat_list,
 )
+from subtitles import Cue, write_lower_third_ass  # noqa: E402
 
 
 class FfmpegCommandTests(unittest.TestCase):
@@ -49,18 +50,21 @@ class FfmpegCommandTests(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         source = Path(r"C:\Users\pawan\AppData\Local\Temp")
         source.mkdir(parents=True, exist_ok=True)
-        caption = source / "demo-studio-captions.srt"
-        caption.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
+        caption = source / "demo-studio-captions.ass"
+        caption.write_text(write_lower_third_ass([Cue(0, 1, "Hello")], 1920, 1080), encoding="utf-8")
         work = folder / "work"
         video = work / "in.mp4"
         work.mkdir()
         video.write_bytes(b"mp4")
         output = work / "out.mp4"
         cmd, graph = build_caption_command("ffmpeg", video, caption, work, "lower_third", 1080, output)
-        self.assertIn("subtitles=captions.srt", graph)
+        self.assertIn("ass=captions.ass", graph)
+        self.assertNotIn("subtitles=captions.srt", graph)
         self.assertNotIn("C:", graph)
         self.assertNotIn("C:\\", " ".join(cmd))
-        self.assertTrue((work / "captions.srt").is_file())
+        burned = (work / "captions.ass").read_text(encoding="utf-8")
+        self.assertIn("PlayResX: 1920", burned)
+        self.assertIn("PlayResY: 1080", burned)
         self.assertIn("caption_filter.txt", cmd)
 
     def test_ducking_chain(self):

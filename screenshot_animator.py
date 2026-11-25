@@ -27,7 +27,12 @@ def render_screenshot_html(project: Project, scene: ScreenshotScene, duration: f
     scale = min(2.0, frame_w / source_w, frame_h / source_h)
     display_w = max(1, int(source_w * scale))
     display_h = max(1, int(source_h * scale))
-    start_scale, end_scale, pan_x0, pan_y0, pan_x1, pan_y1 = _ken_burns(scene, display_w, display_h, frame_w, frame_h)
+    header = 36 if scene.window_frame == "macos" else 42 if scene.window_frame == "browser" else 0
+    shot_w, shot_h = display_w, display_h + header
+    image_scale = display_w / source_w
+    start_scale, end_scale, pan_x0, pan_y0, pan_x1, pan_y1 = _ken_burns(
+        scene, frame_w, frame_h, header, shot_w, shot_h, image_scale
+    )
     pulse = None
     if scene.zoom_target is not None:
         pulse = (
@@ -63,22 +68,27 @@ def render_screenshot_html(project: Project, scene: ScreenshotScene, duration: f
         pan_y0=pan_y0,
         pan_x1=pan_x1,
         pan_y1=pan_y1,
-        origin_x=display_w / 2,
-        origin_y=display_h / 2,
     )
     return _write_html(folder, html)
 
 
-def _ken_burns(scene: ScreenshotScene, display_w: int, display_h: int, frame_w: int, frame_h: int):
+def _ken_burns(scene, frame_w, frame_h, header, shot_w, shot_h, image_scale):
+    """Scale around the shot's top-left and translate so the target moves to center.
+
+    transform-origin is 0 0. A point (ox, oy) in the shot lands at
+    topleft + (pan_x, pan_y) + scale * (ox, oy).
+    """
     burns = scene.ken_burns
-    start = burns.start_scale if burns.mode == "manual" else 1.0
-    end = burns.end_scale if burns.mode == "manual" else 1.12
-    end = min(end, 2.0)
-    start = min(start, 2.0)
-    pan_x1 = pan_y1 = 0.0
-    if scene.zoom_target is not None and burns.mode == "auto":
-        cx = scene.zoom_target.x + scene.zoom_target.w / 2
-        cy = scene.zoom_target.y + scene.zoom_target.h / 2
-        pan_x1 = (display_w / 2 - cx) * 0.15
-        pan_y1 = (display_h / 2 - cy) * 0.15
-    return start, end, 0.0, 0.0, pan_x1, pan_y1
+    start = min(2.0, burns.start_scale if burns.mode == "manual" else 1.0)
+    end = min(2.0, burns.end_scale if burns.mode == "manual" else 1.12)
+    pan_x0 = shot_w / 2 * (1 - start)
+    pan_y0 = shot_h / 2 * (1 - start)
+    if scene.zoom_target is None:
+        return start, end, pan_x0, pan_y0, shot_w / 2 * (1 - end), shot_h / 2 * (1 - end)
+    ox = (scene.zoom_target.x + scene.zoom_target.w / 2) * image_scale
+    oy = header + (scene.zoom_target.y + scene.zoom_target.h / 2) * image_scale
+    topleft_x = (frame_w - shot_w) / 2
+    topleft_y = (frame_h - shot_h) / 2
+    pan_x1 = frame_w / 2 - topleft_x - end * ox
+    pan_y1 = frame_h / 2 - topleft_y - end * oy
+    return start, end, pan_x0, pan_y0, pan_x1, pan_y1

@@ -39,7 +39,7 @@ from scene_tools import register_scene_tools
 mcp = MCPServer(
     "demo-studio",
     title="Demo Studio",
-    version="1.0.0",
+    version="1.0.1",
     instructions=(
         "Demo Studio MCP Server — plan, animate, narrate and render software demo videos. "
         "Run demo_check_environment first. Create a project with demo_create_project, add scenes "

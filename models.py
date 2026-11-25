@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDERER_VERSION = "1"
+RENDERER_VERSION = "2"
 
 THEMES: dict[str, dict[str, str]] = {
     "saas-dark": {
@@ -330,7 +330,7 @@ class RenderJob(BaseModel):
     cancel_requested: bool = False
     voice: str | None = None
     tts_provider: str = "edge"
-    burn_subtitles: bool = True
+    burn_subtitles: bool = False
     caption_style: Literal["lower_third", "word_highlight"] = "lower_third"
     transition_type: Literal["fade", "wipeleft", "slideup", "none"] | None = None
     bg_music_path: str | None = None

@@ -38,14 +38,15 @@ FLOW = {
         {"id": "e3", "from": "svc", "to": "db", "label": "SQL", "packets": 1},
     ],
     "steps": [
-        {"at": {"sentence": 0}, "activate": ["client"], "camera": "client", "caption": "A user clicks Place Order."},
-        {"at": {"sentence": 1}, "activate": ["api"], "reveal_edges": ["e1"], "send_packets": ["e1"], "camera": "api"},
+        {"at": {"sentence": 0}, "activate": ["client"], "camera": "client", "caption": "Place order"},
+        {"at": {"sentence": 1}, "activate": ["api"], "reveal_edges": ["e1"], "send_packets": ["e1"], "camera": "api", "caption": "Gateway"},
         {
             "at": {"sentence": 2},
             "activate": ["svc", "db"],
             "reveal_edges": ["e2", "e3"],
             "send_packets": ["e2", "e3"],
             "camera": "svc",
+            "caption": "Stored",
         },
     ],
 }
@@ -101,6 +102,43 @@ def _poll(job_id: str) -> dict:
     raise SystemExit(last or "render timed out")
 
 
+def _export_frames(project_id: str, mp4: Path) -> None:
+    from PIL import Image
+
+    from ffmpeg_composer import scene_start_times
+    from subtitles import sentence_start_times
+
+    project = server._store.load(project_id)
+    durations = [scene.duration_sec or 0 for scene in project.scenes]
+    gap = project.settings.transition.duration_sec
+    starts = scene_start_times(durations, "fade", gap)
+    flow = project.scenes[1]
+    sentence_times = sentence_start_times(flow.narration_script or "", flow.word_timings, flow.duration_sec or 0)
+    flow_at = starts[1] + (sentence_times[1] if len(sentence_times) > 1 else 1.2) + 0.9
+    flow_at = min(flow_at, starts[1] + max(0.4, durations[1] - 0.4))
+    picks = {
+        "title.png": starts[0] + 0.8,
+        "flow.png": flow_at,
+        "screenshot.png": starts[2] + min(1.4, durations[2] * 0.45),
+        "outro.png": starts[3] + 0.6,
+    }
+    folder = ROOT / "examples" / "qa_frames"
+    folder.mkdir(parents=True, exist_ok=True)
+    ffmpeg = resolve_ffmpeg()
+    for name, timestamp in picks.items():
+        raw = folder / f"_{name}"
+        subprocess.run(
+            [ffmpeg, "-y", "-ss", f"{timestamp:.3f}", "-i", str(mp4), "-frames:v", "1", str(raw)],
+            check=True,
+            capture_output=True,
+        )
+        image = Image.open(raw).convert("RGB")
+        height = round(960 * image.height / image.width)
+        image.resize((960, height), Image.Resampling.LANCZOS).save(folder / name, "PNG")
+        raw.unlink()
+        print(folder / name, flush=True)
+
+
 def main() -> None:
     _ensure_fixture()
     created = _must(
@@ -154,7 +192,7 @@ def main() -> None:
             server.demo_render_project(
                 project_id=project_id,
                 async_mode=True,
-                burn_subtitles=True,
+                burn_subtitles=False,
                 transition_type="fade",
             )
         )
@@ -173,6 +211,7 @@ def main() -> None:
         raise SystemExit(info)
     seconds = int(duration.group(1)) * 3600 + int(duration.group(2)) * 60 + float(duration.group(3))
     print(f"duration_sec={seconds:.1f}", flush=True)
+    _export_frames(project_id, mp4)
     if not srt.is_file() or srt.stat().st_size < 16:
         raise SystemExit(f"missing srt {srt}")
     again = _must(
@@ -180,7 +219,7 @@ def main() -> None:
             server.demo_render_project(
                 project_id=project_id,
                 async_mode=True,
-                burn_subtitles=True,
+                burn_subtitles=False,
                 transition_type="fade",
                 overwrite=True,
             )

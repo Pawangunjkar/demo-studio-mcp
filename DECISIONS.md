@@ -48,4 +48,7 @@ Translations relied on, from the v2 migration guide and the installed package:
 - `resolution` on `demo_create_project` is a `WxH` string. MCP clients pass scalars more reliably than a pair, and the string is checked against the allowed table.
 - Scene `error` is an extra field so a failed scene can explain itself. It is excluded from `content_hash`.
 - Complex tool inputs (`flow_spec`, `actions`, highlight lists) are JSON strings. The spec already describes `flow_spec` as JSON.
-- `pyproject.toml` name is `demo-studio-mcp`, so `uvx demo-studio-mcp` matches the package. `smithery.yaml` follows the deployment spec and launches `uvx pawangunjkar-demo-studio-mcp`. `PUBLISHING.md` says to align those names before a Smithery submit.
+- `pyproject.toml` name is `demo-studio-mcp`. `smithery.yaml` launches `uvx demo-studio-mcp` so the registry command matches the package.
+- Burned subtitles default to off. A demo is the moving diagram, not a paragraph of narration. The SRT sidecar is always written. When burning is requested, captions are an ASS file with `PlayResX`/`PlayResY` set to the project size, because libass otherwise treats SRT font sizes as if the frame were 288 pixels tall.
+- edge-tts word events omit punctuation. `align_words_to_script` copies the script tokens, including periods, onto those times before cues are built.
+- The flow camera is `translate(tx, ty) scale(z)` with origin 0, 0, applied in `seekTo`. GSAP's `transformOrigin` on an SVG group is relative to the group box, which pushed the focused node off center.

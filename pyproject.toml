@@ -1,6 +1,6 @@
 [project]
 name = "demo-studio-mcp"
-version = "1.0.0"
+version = "1.0.1"
 description = "MCP server that plans, animates, narrates and renders software demo videos — flow diagrams, annotated screenshots, web recordings, TTS and FFmpeg composition"
 requires-python = ">=3.10"
 authors = [

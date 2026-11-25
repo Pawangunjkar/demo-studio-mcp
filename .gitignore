@@ -161,6 +161,8 @@ dist/*.zip
 # MCPize CLI state
 .mcpize/
 
+examples/qa_frames/
+
 # Render outputs (keep tiny fixtures under tests/fixtures)
 renders/
 *.mp4
