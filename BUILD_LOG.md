@@ -51,5 +51,5 @@
 - Gate: pass. Camera offset at 1280x720: Web Client 0.36% x and 0.60% y, PostgreSQL 0.74% x and 0.60% y (limit 6%). Bottom-band difference versus the unsubtitled preview: 0.997. Burned caption box height 2.1% of the frame, top at 93.3% (limits 12% and 78%). QA frames for the sample have no subtitle blocks. The focused gateway node is centered, with its glow and the "Gateway" pill. The screenshot shows the orders card and the "New orders land here" callout. `examples/qa_frames/burned.png` shows one small caption line in the bottom strip.
 - Decisions: see `DECISIONS.md` (burn default, ASS PlayRes, word alignment, camera matrix)
 - Known gaps: the spotlight dim on the dark dashboard is faint next to the purple orders card. The first sample attempt in this pass still burned captions because the installed package copy was stale; `uv sync` refreshed it and the re-render used `burn_subtitles=false`.
-- Commit: recorded below after `git commit`
+- Commit: `825816c` `fix: no burned subtitles by default, center flow camera, keep punctuation` on `main` (not pushed)
 - Next: all phases done
