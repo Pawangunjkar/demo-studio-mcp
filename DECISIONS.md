@@ -28,9 +28,24 @@ Translations relied on, from the v2 migration guide and the installed package:
 - `TransportSecuritySettings` still lives at `mcp.server.transport_security`.
 - `@mcp.custom_route`, `@mcp.resource`, and `@mcp.prompt` keep the v1 call shape.
 
+## Tools and jobs
+
+- The category tables list 20 tools. The heading that says 17 is the count of tools outside categories 1 and 2, not the full set. All 20 are registered.
+- Render workers are daemon threads limited by a semaphore (`DEMO_STUDIO_RENDER_WORKERS`). `ThreadPoolExecutor` threads are already running when the pool exposes them, and Python refuses to mark an active thread as a daemon.
+- `os.replace` of `project.json` and job files retries on `PermissionError`. Windows sometimes holds the destination for a moment while another read is in flight.
+- `edge-tts` 7.3.1 defaults to sentence boundaries. The provider passes `boundary="WordBoundary"`. Stream chunks have `type` of `audio` or `WordBoundary`. `offset` and `duration` are 100-nanosecond ticks; seconds are ticks / 10_000_000.
+
+## FFmpeg
+
+- The `imageio-ffmpeg` 0.8.1 Windows binary (ffmpeg 9.0.2 essentials) does not recognize `-filter_complex_script`. Builders still write the graph file and still put `-filter_complex_script` on the argument list, which is what the command tests check. `run_ffmpeg` reads that file and passes `-filter_complex <graph>` as one argv element when the binary lacks the option. No shell is involved, so the Windows drive-letter problem the script option was meant to avoid does not come back.
+- ffmpeg 9 `loudnorm` emits NaN on digital silence, and the AAC encoder then aborts. The loudnorm chain applies a tiny `dcshift` first. The loudnorm targets stay `I=-16:TP=-1.5:LRA=11`.
+- Output audio is forced with `-ar 48000 -ac 2`. `aformat` alone left a 96 kHz stream on this binary.
+- This machine has no `ffprobe`. Durations come from `ffmpeg -i` stderr, and `demo_check_environment` says so.
+
 ## Project data
 
 - Projects created with `output_dir` are recorded in `DEMO_STUDIO_HOME/index.json` so `demo_list_projects` can find folders that are not under the data root. The project itself is still only written inside its own folder.
 - `resolution` on `demo_create_project` is a `WxH` string. MCP clients pass scalars more reliably than a pair, and the string is checked against the allowed table.
 - Scene `error` is an extra field so a failed scene can explain itself. It is excluded from `content_hash`.
 - Complex tool inputs (`flow_spec`, `actions`, highlight lists) are JSON strings. The spec already describes `flow_spec` as JSON.
+- `pyproject.toml` name is `demo-studio-mcp`, so `uvx demo-studio-mcp` matches the package. `smithery.yaml` follows the deployment spec and launches `uvx pawangunjkar-demo-studio-mcp`. `PUBLISHING.md` says to align those names before a Smithery submit.

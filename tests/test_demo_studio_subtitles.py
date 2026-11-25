@@ -1,0 +1,62 @@
+"""
+Subtitle round-trip tests for Demo Studio MCP.
+
+Author: Pawan Gunjkar (pawangunjkar@gmail.com)
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from models import WordTiming  # noqa: E402
+from subtitles import cues_from_words, parse_srt, parse_vtt, write_ass, write_srt, write_vtt  # noqa: E402
+
+
+def _words(text: str, step: float = 0.4) -> list[WordTiming]:
+    parts = text.split()
+    return [
+        WordTiming(text=part, start_sec=index * step, end_sec=(index + 1) * step)
+        for index, part in enumerate(parts)
+    ]
+
+
+class SubtitleTests(unittest.TestCase):
+    def test_srt_round_trip(self):
+        cues = cues_from_words(_words("Hello world. This is a short caption."))
+        parsed = parse_srt(write_srt(cues))
+        self.assertEqual(len(parsed), len(cues))
+        self.assertEqual(parsed[0].text.split()[0], "Hello")
+        self.assertAlmostEqual(parsed[0].start_sec, cues[0].start_sec, places=2)
+
+    def test_vtt_round_trip_ignores_cue_settings(self):
+        cues = cues_from_words(_words("One two three."))
+        text = write_vtt(cues).replace("--> ", "--> ", 1)
+        text = text.replace("\nOne", " align:start\nOne", 1)
+        parsed = parse_vtt(text)
+        self.assertEqual(parsed[0].text.split()[0], "One")
+        self.assertIn(".", write_vtt(cues).split("-->")[0] or write_vtt(cues))
+
+    def test_cues_respect_limits(self):
+        words = _words(" ".join(["word"] * 40), step=0.2)
+        cues = cues_from_words(words)
+        for cue in cues:
+            self.assertLessEqual(cue.end_sec - cue.start_sec, 6.05)
+            for line in cue.text.splitlines():
+                self.assertLessEqual(len(line), 42)
+            self.assertLessEqual(len(cue.text.splitlines()), 2)
+
+    def test_ass_karaoke_has_k_tags(self):
+        ass = write_ass(_words("Hello world"), 1920, 1080)
+        self.assertIn("\\k", ass)
+        self.assertIn("Hello", ass)
+        self.assertIn("PlayResX: 1920", ass)
+
+
+if __name__ == "__main__":
+    unittest.main()

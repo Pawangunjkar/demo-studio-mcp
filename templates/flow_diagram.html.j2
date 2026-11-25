@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { {{ css }} }
+  html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: var(--bg); color: var(--text); font-family: {{ font }}; }
+  svg { width: 100%; height: 100%; }
+  .node-card { fill: var(--card); stroke: var(--line); }
+  .node-label { fill: var(--text); font-size: {{ (height * 0.028)|round }}px; font-weight: 650; }
+  .node-sub { fill: var(--muted); font-size: {{ (height * 0.02)|round }}px; }
+  .node { color: var(--accent); }
+  .edge { fill: none; stroke: var(--accent); stroke-width: 3; }
+  .edge-label { fill: var(--muted); font-size: {{ (height * 0.018)|round }}px; }
+  .packet { fill: var(--primary); }
+  #caption { position: absolute; left: 6%; right: 6%; bottom: 36px; text-align: center; color: var(--text); background: var(--caption-bg); border-radius: 12px; padding: 12px 18px; font-size: {{ (height * 0.028)|round }}px; opacity: 0; }
+</style>
+</head>
+<body>
+  {% include "icons.svg.j2" %}
+  <svg id="surface" viewBox="0 0 {{ width }} {{ height }}">
+    <g id="camera">
+      {% for edge in edges %}
+      <path id="edge-{{ edge.id }}" class="edge" d="{{ edge.d }}" style="opacity:0"></path>
+      {% if edge.label %}<text id="label-{{ edge.id }}" class="edge-label" x="{{ edge.label_x }}" y="{{ edge.label_y }}" text-anchor="middle" style="opacity:0">{{ edge.label }}</text>{% endif %}
+      {% endfor %}
+      {% for node in nodes %}
+      <g id="node-{{ node.id }}" class="node" style="opacity:0">
+        <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="16"></rect>
+        <use href="#icon-{{ node.icon }}" x="{{ node.x - node.w/2 + 16 }}" y="{{ node.y - 16 }}" width="32" height="32" color="var(--accent)"></use>
+        <text class="node-label" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y - (8 if node.subtitle else 0) }}">{{ node.label }}</text>
+        {% if node.subtitle %}<text class="node-sub" x="{{ node.x - node.w/2 + 58 }}" y="{{ node.y + 18 }}">{{ node.subtitle }}</text>{% endif %}
+      </g>
+      {% endfor %}
+      {% for packet in packets %}
+      <circle id="pkt-{{ packet.id }}" class="packet" r="7" cx="0" cy="0" opacity="0"></circle>
+      {% endfor %}
+    </g>
+  </svg>
+  <div id="caption"></div>
+  <script src="gsap.min.js"></script>
+  <script>
+    const DATA = {{ data_json }};
+    const master = gsap.timeline({paused: true});
+    function edgeLen(id) {
+      const path = document.getElementById("edge-" + id);
+      const len = path.getTotalLength();
+      path.style.strokeDasharray = String(len);
+      path.style.strokeDashoffset = String(len);
+      return len;
+    }
+    DATA.steps.forEach((step) => {
+      step.activate.forEach((id, index) => {
+        master.to("#node-" + id, {opacity: 1, scale: 1, duration: 0.5, ease: "power2.out", transformOrigin: "center"}, step.t + index * 0.15);
+        master.to("#node-" + id, {scale: 1.02, duration: 0.35, yoyo: true, repeat: 1}, step.t + 0.5);
+      });
+      step.reveal_edges.forEach((id) => {
+        const len = edgeLen(id);
+        master.to("#edge-" + id, {opacity: 1, duration: 0.2}, step.t);
+        master.fromTo("#edge-" + id, {strokeDashoffset: len}, {strokeDashoffset: 0, duration: 0.8, ease: "power1.out"}, step.t);
+        const label = document.getElementById("label-" + id);
+        if (label) master.to(label, {opacity: 1, duration: 0.3}, step.t + 0.4);
+      });
+      if (step.camera && DATA.cameras[step.camera]) {
+        const cam = DATA.cameras[step.camera];
+        master.to("#camera", {
+          x: DATA.width / 2 - cam.cx,
+          y: DATA.height / 2 - cam.cy,
+          scale: cam.zoom,
+          transformOrigin: cam.cx + "px " + cam.cy + "px",
+          duration: 0.8,
+          ease: "power2.inOut"
+        }, step.t);
+      }
+    });
+    master.to({}, {duration: DATA.duration});
+    function captionAt(t) {
+      let text = "";
+      DATA.steps.forEach((step) => { if (step.t <= t + 0.001 && step.caption) text = step.caption; });
+      return text;
+    }
+    function placePackets(t) {
+      DATA.packets.forEach((packet) => {
+        const dot = document.getElementById("pkt-" + packet.id);
+        const path = document.getElementById("edge-" + packet.edge);
+        if (!dot || !path || t < packet.start) { if (dot) dot.setAttribute("opacity", "0"); return; }
+        const len = path.getTotalLength();
+        const u = ((t - packet.start) / 1.1) % 1;
+        const pt = path.getPointAtLength(u * len);
+        dot.setAttribute("cx", pt.x);
+        dot.setAttribute("cy", pt.y);
+        dot.setAttribute("opacity", "1");
+      });
+    }
+    window.__ready = false;
+    window.seekTo = function(t) {
+      window.__ready = false;
+      master.pause(Math.max(0, t));
+      const caption = document.getElementById("caption");
+      const text = captionAt(t);
+      caption.textContent = text;
+      caption.style.opacity = text ? "1" : "0";
+      placePackets(t);
+      requestAnimationFrame(() => { window.__ready = true; });
+    };
+    document.fonts.ready.then(() => requestAnimationFrame(() => { window.__ready = true; }));
+  </script>
+</body>
+</html>

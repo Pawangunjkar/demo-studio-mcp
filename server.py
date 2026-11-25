@@ -27,8 +27,14 @@ from starlette.responses import JSONResponse
 
 from binaries import chromium_executable, resolve_ffmpeg, resolve_ffprobe, tool_version
 from credential_store import CredentialStore
+from flow_tools import register_flow_tools
 from models import ALLOWED_RESOLUTIONS, THEMES
 from project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
+from prompts_resources import register_prompts_resources
+from recording_tools import register_recording_tools
+from render_jobs import JobManager
+from render_tools import register_render_tools
+from scene_tools import register_scene_tools
 
 mcp = MCPServer(
     "demo-studio",
@@ -44,6 +50,31 @@ mcp = MCPServer(
 
 _credentials = CredentialStore()
 _store = ProjectStore()
+_jobs = JobManager(_store)
+register_scene_tools(mcp, _store)
+register_flow_tools(mcp, _store)
+register_recording_tools(mcp, _store)
+register_render_tools(mcp, _store, _jobs)
+register_prompts_resources(mcp, _store)
+
+import flow_tools as _flow_tools
+import recording_tools as _recording_tools
+import render_tools as _render_tools
+import scene_tools as _scene_tools
+
+demo_add_title_scene = _scene_tools.demo_add_title_scene
+demo_add_screenshot_scene = _scene_tools.demo_add_screenshot_scene
+demo_reorder_scenes = _scene_tools.demo_reorder_scenes
+demo_delete_scene = _scene_tools.demo_delete_scene
+demo_validate_flow_spec = _flow_tools.demo_validate_flow_spec
+demo_add_flow_diagram_scene = _flow_tools.demo_add_flow_diagram_scene
+demo_record_web_clip = _recording_tools.demo_record_web_clip
+demo_add_video_clip_scene = _recording_tools.demo_add_video_clip_scene
+demo_import_audio_or_transcript = _recording_tools.demo_import_audio_or_transcript
+demo_preview_frame = _render_tools.demo_preview_frame
+demo_render_project = _render_tools.demo_render_project
+demo_get_render_status = _render_tools.demo_get_render_status
+demo_cancel_render = _render_tools.demo_cancel_render
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)

@@ -1,0 +1,595 @@
+"""
+Preview and render tools for Demo Studio MCP.
+
+Author: Pawan Gunjkar (pawangunjkar@gmail.com)
+
+Synchronous renders report progress through the MCP context. Async renders
+return a job id immediately. Unchanged scenes are reused from the render cache.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import shutil
+from pathlib import Path
+from typing import Annotated
+
+from mcp.server.mcpserver import Context
+from mcp_types import ToolAnnotations
+from pydantic import Field
+
+from binaries import probe_duration
+from ffmpeg_composer import (
+    build_caption_command,
+    build_duck_script,
+    build_loudnorm_script,
+    build_video_clip_filter,
+    build_xfade_script,
+    output_duration,
+    require_ffmpeg,
+    run_ffmpeg,
+    scene_start_times,
+    write_concat_list,
+)
+from flow_renderer import CaptureCancelled, capture_html_png, capture_html_to_mp4, render_flow_html, render_title_html
+from models import FlowScene, Project, RenderJob, ScreenshotScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
+from project_store import ProjectStore, cache_clip_path, content_hash, fmt_err, fmt_ok
+from screenshot_animator import render_screenshot_html
+from subtitles import Cue, cues_from_transcript, cues_from_words, shift_cues, write_ass, write_srt, write_vtt
+from tts_engine import get_provider, scene_duration, shift_timings, synthesize_to_file
+
+_PROJECT = "Project id returned by demo_create_project or demo_list_projects."
+_READ = ToolAnnotations(read_only_hint=True)
+
+
+class RenderCancelled(CaptureCancelled):
+    """The caller asked the job to stop."""
+
+
+def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
+    """Register preview, render, status, and cancel."""
+
+    # ============================================================
+    # CATEGORY 7: Preview & Render (4 tools)
+    # ============================================================
+
+    @mcp.tool(annotations=_READ, structured_output=False)
+    def demo_preview_frame(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        scene_id: Annotated[str, Field(description="Scene to preview.")],
+        timestamp_sec: Annotated[float, Field(description="Time inside the scene, in seconds.")] = 0,
+    ) -> str:
+        """
+        Render one PNG frame of a title, flow, or screenshot scene.
+
+        Example:
+            demo_preview_frame(project_id="acme-api-3f9a1c", scene_id="scn_abcd1234", timestamp_sec=0.5)
+        """
+        try:
+            project = store.load(project_id)
+            scene = _find(project, scene_id)
+            if scene.type not in ("title", "flow", "screenshot"):
+                return fmt_err("preview supports title, flow, and screenshot scenes", "pick one of those scene ids")
+            duration = plan_duration(project, scene)
+            folder = store.folder_of(project) / "scenes" / scene.scene_id
+            html = _html_for(project, scene, duration, folder)
+            png = folder / f"preview-{int(timestamp_sec * 1000):06d}.png"
+            capture_html_png(html, png, project.settings.resolution[0], project.settings.resolution[1], timestamp_sec)
+        except Exception as exc:
+            return fmt_err(str(exc), "check the scene id and that Chromium is installed")
+        return fmt_ok(
+            "Preview frame written",
+            [f"png: {png}", f"width: {project.settings.resolution[0]}", f"height: {project.settings.resolution[1]}"],
+            {"png": str(png), "width": project.settings.resolution[0], "height": project.settings.resolution[1]},
+        )
+
+    @mcp.tool(structured_output=False)
+    async def demo_render_project(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        voice: Annotated[str | None, Field(description="Voice name. Defaults to the project voice.")] = None,
+        tts_provider: Annotated[str | None, Field(description="edge, openai, or elevenlabs.")] = None,
+        bg_music_path: Annotated[str | None, Field(description="Optional music file. It is copied into the project.")] = None,
+        burn_subtitles: Annotated[bool, Field(description="Burn captions into the video.")] = True,
+        caption_style: Annotated[str | None, Field(description="lower_third or word_highlight.")] = None,
+        transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
+        async_mode: Annotated[bool, Field(description="Return a job id immediately when true.")] = True,
+        overwrite: Annotated[bool, Field(description="Allow replacing an output that already exists.")] = False,
+        write_vtt: Annotated[bool, Field(description="Also write a WebVTT sidecar.")] = False,
+        ctx: Context | None = None,
+    ) -> str:
+        """
+        Render the storyboard to an MP4 and SRT.
+
+        async_mode=true (the default) returns a job id. Poll demo_get_render_status.
+        async_mode=false renders in this call and reports progress to the client.
+
+        Example:
+            demo_render_project(project_id="acme-api-3f9a1c", async_mode=true, burn_subtitles=true)
+        """
+        try:
+            project = store.load(project_id)
+        except Exception as exc:
+            return fmt_err(str(exc), "call demo_list_projects to see valid ids")
+        if caption_style and caption_style not in ("lower_third", "word_highlight"):
+            return fmt_err("caption_style must be lower_third or word_highlight", "pick one of those styles")
+        if transition_type and transition_type not in ("fade", "wipeleft", "slideup", "none"):
+            return fmt_err("unknown transition_type", "use fade, wipeleft, slideup, or none")
+        music = None
+        if bg_music_path:
+            try:
+                music = store.copy_asset(bg_music_path, project)
+                store.save(project)
+            except Exception as exc:
+                return fmt_err(str(exc), "check bg_music_path")
+        options = dict(
+            voice=voice,
+            tts_provider=(tts_provider or "edge"),
+            burn_subtitles=burn_subtitles,
+            caption_style=caption_style or "lower_third",
+            transition_type=transition_type,
+            bg_music_path=music,
+            write_vtt=write_vtt,
+            overwrite=overwrite,
+        )
+        if async_mode:
+            job = jobs.create(project, **options)
+            return fmt_ok(
+                "Render queued",
+                [f"job_id: {job.job_id}", "poll demo_get_render_status until state is succeeded or failed"],
+                {"job_id": job.job_id, "state": job.state},
+            )
+        loop = asyncio.get_running_loop()
+
+        def progress(stage: str, percent: float, scene_id: str | None) -> None:
+            if ctx is None:
+                return
+            future = asyncio.run_coroutine_threadsafe(ctx.report_progress(percent, 100, stage), loop)
+            try:
+                future.result(timeout=5)
+            except Exception:
+                pass
+
+        try:
+            result = await asyncio.to_thread(
+                render_storyboard,
+                project,
+                store,
+                _job_from_options(project.project_id, options),
+                progress,
+                lambda: False,
+            )
+        except Exception as exc:
+            return fmt_err(str(exc), "read the scene ffmpeg log under the project scenes folder")
+        return fmt_ok(
+            "Render finished",
+            [f"mp4: {result['mp4']}", f"srt: {result['srt']}", f"cached: {result['cached']}", f"rendered: {result['rendered']}"],
+            result,
+        )
+
+    @mcp.tool(annotations=_READ, structured_output=False)
+    def demo_get_render_status(
+        job_id: Annotated[str, Field(description="Job id returned by demo_render_project.")],
+    ) -> str:
+        """
+        Read a render job. States are queued, running, succeeded, failed, and cancelled.
+
+        Example:
+            demo_get_render_status(job_id="...")
+        """
+        job = jobs.get(job_id)
+        if job is None:
+            return fmt_err(f"job not found: {job_id}", "use the job_id returned by demo_render_project")
+        payload = job.model_dump(mode="json")
+        mark = "✅" if job.state == "succeeded" else ("❌" if job.state == "failed" else "⚠️")
+        lines = [
+            f"state: {job.state}",
+            f"stage: {job.stage}",
+            f"percent: {job.percent}",
+            f"cached: {job.scenes_cached}",
+            f"rendered: {job.scenes_rendered}",
+            f"mp4: {job.output_mp4 or '-'}",
+            f"srt: {job.output_srt or '-'}",
+            f"error: {job.error or '-'}",
+        ]
+        text = fmt_ok(f"Job {job_id}", lines, payload)
+        return text if mark == "✅" else mark + text[1:]
+
+    @mcp.tool(structured_output=False)
+    def demo_cancel_render(
+        job_id: Annotated[str, Field(description="Job id to cancel.")],
+    ) -> str:
+        """
+        Ask a running render to stop. The worker checks between scenes and every 10 frames.
+
+        Example:
+            demo_cancel_render(job_id="...")
+        """
+        job = jobs.request_cancel(job_id)
+        if job is None:
+            return fmt_err(f"job not found: {job_id}", "check the job id")
+        return fmt_ok("Cancel requested", [f"job_id: {job_id}", f"state: {job.state}"])
+
+    import render_tools as _self
+    _self.demo_preview_frame = demo_preview_frame
+    _self.demo_render_project = demo_render_project
+    _self.demo_get_render_status = demo_get_render_status
+    _self.demo_cancel_render = demo_cancel_render
+
+
+def _job_from_options(project_id: str, options: dict) -> RenderJob:
+    return RenderJob(job_id="sync", project_id=project_id, **options)
+
+
+def render_storyboard(project: Project, store: ProjectStore, job: RenderJob, progress, cancel) -> dict:
+    if not project.scenes:
+        raise RuntimeError("the project has no scenes")
+    progress("validating", 2, None)
+    _check(cancel)
+    voice = job.voice or project.settings.default_voice
+    provider_name = job.tts_provider or "edge"
+    progress("tts", 8, None)
+    from server import _credentials
+
+    provider = get_provider(provider_name, _credentials)
+    for scene in project.scenes:
+        _check(cancel)
+        progress("tts", 15, scene.scene_id)
+        _prepare_audio(project, scene, provider, voice, provider_name)
+        scene.duration_sec = plan_duration(project, scene)
+    progress("rendering_scenes", 25, None)
+    cached = 0
+    rendered = 0
+    clips: list[Path] = []
+    for index, scene in enumerate(project.scenes):
+        _check(cancel)
+        digest = content_hash(project, scene, voice, provider_name)
+        scene.content_hash = digest
+        dest = cache_clip_path(project, scene.scene_id, digest)
+        if dest.is_file() and dest.stat().st_size > 0:
+            scene.clip_path = dest.relative_to(project.folder).as_posix()
+            scene.status = "rendered"
+            cached += 1
+            clips.append(dest)
+            continue
+        progress("rendering_scenes", 25 + (50 * index / max(1, len(project.scenes))), scene.scene_id)
+        _render_scene(project, scene, dest, voice, cancel, progress)
+        scene.clip_path = dest.relative_to(project.folder).as_posix()
+        scene.status = "rendered"
+        rendered += 1
+        clips.append(dest)
+        store.save(project)
+    store.save(project)
+    progress("composing", 80, None)
+    _check(cancel)
+    result = _compose(project, job, clips, voice)
+    progress("captions", 92, None)
+    store.save(project)
+    progress("done", 100, None)
+    result["cached"] = cached
+    result["rendered"] = rendered
+    return result
+
+
+def plan_duration(project: Project, scene) -> float:
+    settings = project.settings
+    audio = 0.0
+    path = Path(project.folder) / scene.audio_path if scene.audio_path else None
+    if path and path.is_file():
+        try:
+            audio = probe_duration(path)
+        except Exception:
+            audio = 0.0
+    elif scene.narration_script and scene.narration_source != "imported":
+        audio = max(1, len(scene.narration_script.split())) / 130 * 60
+    last = _last_step(scene, audio)
+    requested = getattr(scene, "requested_duration_sec", None) or 0
+    if scene.narration_source == "imported" and scene.transcript_path and not scene.audio_path:
+        cues = _read_cues(project, scene)
+        if cues:
+            return max(settings.min_scene_duration_sec, cues[-1].end_sec + settings.scene_padding_after_sec)
+    if scene.narration_script or scene.audio_path:
+        return max(scene_duration(settings, audio, last), requested or 0)
+    if scene.type == "screenshot":
+        return max(settings.min_scene_duration_sec, requested or 5, last)
+    return max(settings.min_scene_duration_sec, requested or 0, last or 0)
+
+
+def _prepare_audio(project, scene, provider, voice: str, provider_name: str) -> None:
+    settings = project.settings
+    if scene.narration_source == "imported":
+        if scene.transcript_path:
+            cues = _read_cues(project, scene)
+            scene.word_timings = [
+                WordTiming(text=part, start_sec=cue.start_sec, end_sec=cue.end_sec, estimated=True)
+                for cue in cues
+                for part in cue.text.split()
+            ] or scene.word_timings
+        return
+    if not scene.narration_script:
+        scene.narration_source = "none"
+        return
+    script_hash = hashlib.sha256(f"{voice}|{provider_name}|{scene.narration_script}".encode("utf-8")).hexdigest()[:12]
+    relative = f"audio/{scene.scene_id}-{script_hash}.mp3"
+    path = Path(project.folder) / relative
+    if not path.is_file():
+        words = synthesize_to_file(provider, scene.narration_script, voice, path)
+        scene.word_timings = shift_timings(words, settings.scene_padding_before_sec)
+    elif not scene.word_timings:
+        duration = probe_duration(path)
+        from tts_engine import estimate_timings
+
+        scene.word_timings = shift_timings(estimate_timings(scene.narration_script, duration), settings.scene_padding_before_sec)
+    scene.audio_path = relative
+    scene.narration_source = "tts"
+
+
+def _render_scene(project, scene, dest: Path, voice: str, cancel, progress) -> None:
+    duration = scene.duration_sec or plan_duration(project, scene)
+    folder = Path(project.folder) / "scenes" / scene.scene_id
+    folder.mkdir(parents=True, exist_ok=True)
+    log = folder / "ffmpeg.log"
+    width, height = project.settings.resolution
+    fps = project.settings.fps
+    if isinstance(scene, (TitleScene, FlowScene, ScreenshotScene)):
+        html = _html_for(project, scene, duration, folder)
+        silent = folder / "silent.mp4"
+        capture_html_to_mp4(
+            html,
+            silent,
+            width,
+            height,
+            fps,
+            duration,
+            log,
+            cancel=cancel,
+            progress=lambda index, total: progress("rendering_scenes", 30 + 40 * index / max(1, total), scene.scene_id),
+        )
+        _mux(silent, _audio_file(project, scene), dest, duration, project.settings.scene_padding_before_sec, log)
+    elif isinstance(scene, VideoClipScene):
+        _render_video(project, scene, dest, duration, log)
+    elif isinstance(scene, WebRecordingScene):
+        _render_web(project, scene, dest, duration, log)
+    else:
+        raise RuntimeError(f"cannot render scene type {scene.type}")
+    if cancel and cancel():
+        raise RenderCancelled()
+
+
+def _html_for(project, scene, duration: float, folder: Path) -> Path:
+    if isinstance(scene, TitleScene):
+        return render_title_html(project, scene, duration, folder)
+    if isinstance(scene, FlowScene):
+        return render_flow_html(project, scene, duration, folder)
+    if isinstance(scene, ScreenshotScene):
+        return render_screenshot_html(project, scene, duration, folder)
+    raise RuntimeError(f"no HTML preview for {scene.type}")
+
+
+def _render_video(project, scene: VideoClipScene, dest: Path, duration: float, log: Path) -> None:
+    source = Path(project.folder) / scene.video_path
+    width, height = project.settings.resolution
+    script = build_video_clip_filter(
+        width,
+        height,
+        project.settings.fps,
+        scene.speed,
+        scene.start_sec,
+        scene.end_sec,
+        scene.mute_original_audio,
+        [region.model_dump() for region in scene.zoom_regions],
+    )
+    graph = Path(project.folder) / "scenes" / scene.scene_id / "clip_filter.txt"
+    graph.parent.mkdir(parents=True, exist_ok=True)
+    graph.write_text(script, encoding="utf-8")
+    raw = dest.with_name(dest.stem + "-raw.mp4")
+    cmd = [require_ffmpeg(), "-y", "-i", str(source), "-filter_complex_script", str(graph), "-map", "[vout]"]
+    if not scene.mute_original_audio:
+        cmd += ["-map", "[aout]", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
+    else:
+        cmd += ["-an"]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium", str(raw)]
+    run_ffmpeg(cmd, log, max(60, duration * 4 + 60))
+    if scene.mute_original_audio:
+        _mux(raw, _audio_file(project, scene), dest, duration, project.settings.scene_padding_before_sec, log)
+    else:
+        shutil.move(raw, dest)
+
+
+def _render_web(project, scene: WebRecordingScene, dest: Path, duration: float, log: Path) -> None:
+    if not scene.recording_path:
+        raise RuntimeError("web recording has no video file")
+    source = Path(project.folder) / scene.recording_path
+    width, height = project.settings.resolution
+    fps = project.settings.fps
+    raw = dest.with_name(dest.stem + "-raw.mp4")
+    cmd = [
+        require_ffmpeg(),
+        "-y",
+        "-i",
+        str(source),
+        "-vf",
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-preset",
+        "medium",
+        str(raw),
+    ]
+    run_ffmpeg(cmd, log, max(60, duration * 4 + 60))
+    _mux(raw, _audio_file(project, scene), dest, duration, project.settings.scene_padding_before_sec, log)
+
+
+def _mux(video: Path, audio: Path | None, dest: Path, duration: float, padding: float, log: Path) -> None:
+    ffmpeg = require_ffmpeg()
+    delay = int(padding * 1000)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if audio and audio.is_file():
+        graph = f"[1:a]adelay={delay}|{delay},apad=whole_dur={duration},aformat=sample_rates=48000:channel_layouts=stereo[aout]"
+        script = dest.with_suffix(".filter.txt")
+        script.write_text(graph, encoding="utf-8")
+        cmd = [
+            ffmpeg, "-y", "-i", str(video), "-i", str(audio),
+            "-filter_complex_script", str(script),
+            "-map", "0:v", "-map", "[aout]",
+            "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-t", f"{duration:.3f}", "-movflags", "+faststart", str(dest),
+        ]
+    else:
+        cmd = [
+            ffmpeg, "-y", "-i", str(video),
+            "-f", "lavfi", "-t", f"{duration:.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+            "-map", "0:v", "-map", "1:a",
+            "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(dest),
+        ]
+    run_ffmpeg(cmd, log, max(60, duration * 4 + 60))
+
+
+def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) -> dict:
+    settings = project.settings
+    transition = job.transition_type or settings.transition.type
+    gap = 0 if transition == "none" else settings.transition.duration_sec
+    durations = [scene.duration_sec or 0 for scene in project.scenes]
+    total = output_duration(durations, transition, gap)
+    work = Path(project.folder) / "out"
+    work.mkdir(parents=True, exist_ok=True)
+    render_id = hashlib.sha256(f"{job.job_id}|{voice}|{transition}".encode()).hexdigest()[:8]
+    slug = project.project_id.split("-")[0] or "demo"
+    final_mp4 = work / f"{slug}-{render_id}.mp4"
+    if final_mp4.exists() and not job.overwrite:
+        render_id = hashlib.sha256(f"{render_id}-extra".encode()).hexdigest()[:8]
+        final_mp4 = work / f"{slug}-{render_id}.mp4"
+    log = Path(project.folder) / "scenes" / "compose.log"
+    joined = work / f"{slug}-{render_id}-joined.mp4"
+    ffmpeg = require_ffmpeg()
+    if len(clips) == 1:
+        shutil.copy2(clips[0], joined)
+    elif transition == "none":
+        listing = write_concat_list(clips, work / "concat.txt")
+        from ffmpeg_composer import build_concat_command
+
+        run_ffmpeg(build_concat_command(ffmpeg, listing, joined), log, max(90, total * 4 + 60))
+    else:
+        graph, _offsets = build_xfade_script(durations, transition, gap)
+        script = work / "xfade.txt"
+        script.write_text(graph, encoding="utf-8")
+        cmd = [ffmpeg, "-y"]
+        for clip in clips:
+            cmd += ["-i", str(clip)]
+        cmd += [
+            "-filter_complex_script", str(script),
+            "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", str(joined),
+        ]
+        run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+    mastered = work / f"{slug}-{render_id}-audio.mp4"
+    if job.bg_music_path:
+        music = Path(project.folder) / job.bg_music_path
+        script = work / "duck.txt"
+        script.write_text(build_duck_script(total), encoding="utf-8")
+        cmd = [
+            ffmpeg, "-y", "-i", str(joined), "-i", str(music),
+            "-filter_complex_script", str(script),
+            "-map", "0:v", "-map", "[aout]",
+            "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-t", f"{total:.3f}", str(mastered),
+        ]
+        run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+    else:
+        script = work / "loudnorm.txt"
+        script.write_text(build_loudnorm_script(), encoding="utf-8")
+        cmd = [
+            ffmpeg, "-y", "-i", str(joined),
+            "-filter_complex_script", str(script),
+            "-map", "0:v", "-map", "[aout]",
+            "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", str(mastered),
+        ]
+        run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+    cues = _timeline_cues(project, durations, transition, gap)
+    srt_path = work / f"{slug}-{render_id}.srt"
+    srt_path.write_text(write_srt(cues), encoding="utf-8")
+    vtt_path = None
+    if job.write_vtt:
+        vtt_path = work / f"{slug}-{render_id}.vtt"
+        vtt_path.write_text(write_vtt(cues), encoding="utf-8")
+    if job.burn_subtitles and cues:
+        style = job.caption_style or "lower_third"
+        caption_src = srt_path
+        if style == "word_highlight":
+            words = _timeline_words(project, durations, transition, gap)
+            caption_src = work / f"{slug}-{render_id}.ass"
+            caption_src.write_text(write_ass(words, settings.resolution[0], settings.resolution[1]), encoding="utf-8")
+        cmd, _graph = build_caption_command(
+            ffmpeg, mastered, caption_src, work, style, settings.resolution[1], final_mp4
+        )
+        run_ffmpeg(cmd, log, max(90, total * 4 + 60), cwd=work)
+    else:
+        shutil.copy2(mastered, final_mp4)
+    return {"mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None, "cached": 0, "rendered": 0}
+
+
+def _timeline_cues(project, durations, transition, gap) -> list[Cue]:
+    starts = scene_start_times(durations, transition, gap)
+    cues: list[Cue] = []
+    for scene, start in zip(project.scenes, starts):
+        if scene.narration_source == "imported" and scene.transcript_path:
+            local = _read_cues(project, scene)
+        else:
+            local = cues_from_words(scene.word_timings)
+        cues.extend(shift_cues(local, start))
+    return cues
+
+
+def _timeline_words(project, durations, transition, gap) -> list[WordTiming]:
+    starts = scene_start_times(durations, transition, gap)
+    words: list[WordTiming] = []
+    for scene, start in zip(project.scenes, starts):
+        for word in scene.word_timings:
+            words.append(WordTiming(text=word.text, start_sec=word.start_sec + start, end_sec=word.end_sec + start, estimated=word.estimated))
+    return words
+
+
+def _read_cues(project, scene) -> list[Cue]:
+    path = Path(project.folder) / scene.transcript_path
+    return cues_from_transcript(path.read_text(encoding="utf-8"))
+
+
+def _audio_file(project, scene) -> Path | None:
+    if not scene.audio_path:
+        return None
+    path = Path(project.folder) / scene.audio_path
+    return path if path.is_file() else None
+
+
+def _last_step(scene, audio: float) -> float:
+    if not isinstance(scene, FlowScene):
+        return 0
+    from subtitles import sentence_start_times, step_time
+
+    duration_guess = max(audio, 2.0)
+    times = sentence_start_times(scene.narration_script or "", scene.word_timings, duration_guess)
+    last = 0.0
+    for step in scene.flow_spec.steps:
+        if step.at.time_sec is not None:
+            last = max(last, step.at.time_sec + 1.0)
+        elif step.at.sentence is not None and not times:
+            last = max(last, step.at.sentence * 2.0 + 1.5)
+        else:
+            last = max(last, step_time(step.at.sentence, step.at.time_sec, times, duration_guess) + 1.0)
+    return last
+
+
+def _find(project: Project, scene_id: str):
+    for scene in project.scenes:
+        if scene.scene_id == scene_id:
+            return scene
+    raise RuntimeError(f"scene not found: {scene_id}")
+
+
+def _check(cancel) -> None:
+    if cancel and cancel():
+        raise RenderCancelled()

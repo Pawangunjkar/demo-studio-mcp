@@ -54,6 +54,20 @@ packages = ["."]
 "binaries.py" = "binaries.py"
 "models.py" = "models.py"
 "project_store.py" = "project_store.py"
+"scene_tools.py" = "scene_tools.py"
+"flow_tools.py" = "flow_tools.py"
+"flow_layout.py" = "flow_layout.py"
+"flow_renderer.py" = "flow_renderer.py"
+"screenshot_animator.py" = "screenshot_animator.py"
+"web_recorder.py" = "web_recorder.py"
+"recording_tools.py" = "recording_tools.py"
+"tts_engine.py" = "tts_engine.py"
+"subtitles.py" = "subtitles.py"
+"ffmpeg_composer.py" = "ffmpeg_composer.py"
+"render_jobs.py" = "render_jobs.py"
+"render_tools.py" = "render_tools.py"
+"prompts_resources.py" = "prompts_resources.py"
+"templates" = "templates"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -62,6 +76,26 @@ include = [
     "binaries.py",
     "models.py",
     "project_store.py",
+    "scene_tools.py",
+    "flow_tools.py",
+    "flow_layout.py",
+    "flow_renderer.py",
+    "screenshot_animator.py",
+    "web_recorder.py",
+    "recording_tools.py",
+    "tts_engine.py",
+    "subtitles.py",
+    "ffmpeg_composer.py",
+    "render_jobs.py",
+    "render_tools.py",
+    "prompts_resources.py",
+    "templates",
+    "examples",
+    "tests",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
+    "PUBLISHING.md",
+    "DECISIONS.md",
+    "BUILD_LOG.md",
 ]

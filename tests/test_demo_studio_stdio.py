@@ -73,8 +73,9 @@ class StdioTests(unittest.TestCase):
         self.assertIn("result", init, stderr)
         self.assertEqual(init["result"]["serverInfo"]["name"], "demo-studio")
         tools = next(item for item in parsed if item.get("id") == 2)
-        names = [tool["name"] for tool in tools["result"]["tools"]]
-        for required in (
+        listed = tools["result"]["tools"]
+        names = [tool["name"] for tool in listed]
+        required = {
             "demo_check_environment",
             "demo_set_tts_credentials",
             "demo_list_voices",
@@ -82,8 +83,23 @@ class StdioTests(unittest.TestCase):
             "demo_list_projects",
             "demo_get_project",
             "demo_delete_project",
-        ):
-            self.assertIn(required, names)
+            "demo_add_title_scene",
+            "demo_add_screenshot_scene",
+            "demo_validate_flow_spec",
+            "demo_add_flow_diagram_scene",
+            "demo_record_web_clip",
+            "demo_add_video_clip_scene",
+            "demo_import_audio_or_transcript",
+            "demo_reorder_scenes",
+            "demo_delete_scene",
+            "demo_preview_frame",
+            "demo_render_project",
+            "demo_get_render_status",
+            "demo_cancel_render",
+        }
+        self.assertEqual(set(names), required)
+        for tool in listed:
+            self.assertTrue(tool.get("description"), tool["name"])
 
 
 if __name__ == "__main__":
