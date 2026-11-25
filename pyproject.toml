@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [project.scripts]
-demo-studio-mcp = "server:main"
+demo-studio-mcp = "demo_studio_mcp.server:main"
 
 [project.urls]
 Homepage = "https://github.com/Pawangunjkar/demo-studio-mcp"
@@ -47,60 +47,21 @@ select = ["T20"]
 [tool.ruff.lint.per-file-ignores]
 "examples/**" = ["T20"]
 "scripts/**" = ["T20"]
-"server.py" = ["T20"]
-"web_recorder.py" = ["T20"]
-"credential_store.py" = ["T20"]
-"binaries.py" = ["T20"]
+"src/demo_studio_mcp/server.py" = ["T20"]
+"src/demo_studio_mcp/web_recorder.py" = ["T20"]
+"src/demo_studio_mcp/credential_store.py" = ["T20"]
+"src/demo_studio_mcp/binaries.py" = ["T20"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["."]
-
-[tool.hatch.build.targets.wheel.force-include]
-"server.py" = "server.py"
-"credential_store.py" = "credential_store.py"
-"binaries.py" = "binaries.py"
-"models.py" = "models.py"
-"project_store.py" = "project_store.py"
-"scene_tools.py" = "scene_tools.py"
-"flow_tools.py" = "flow_tools.py"
-"flow_layout.py" = "flow_layout.py"
-"flow_renderer.py" = "flow_renderer.py"
-"screenshot_animator.py" = "screenshot_animator.py"
-"web_recorder.py" = "web_recorder.py"
-"recording_tools.py" = "recording_tools.py"
-"tts_engine.py" = "tts_engine.py"
-"subtitles.py" = "subtitles.py"
-"ffmpeg_composer.py" = "ffmpeg_composer.py"
-"render_jobs.py" = "render_jobs.py"
-"render_tools.py" = "render_tools.py"
-"prompts_resources.py" = "prompts_resources.py"
-"templates" = "templates"
+packages = ["src/demo_studio_mcp"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "server.py",
-    "credential_store.py",
-    "binaries.py",
-    "models.py",
-    "project_store.py",
-    "scene_tools.py",
-    "flow_tools.py",
-    "flow_layout.py",
-    "flow_renderer.py",
-    "screenshot_animator.py",
-    "web_recorder.py",
-    "recording_tools.py",
-    "tts_engine.py",
-    "subtitles.py",
-    "ffmpeg_composer.py",
-    "render_jobs.py",
-    "render_tools.py",
-    "prompts_resources.py",
-    "templates",
+    "src",
     "examples",
     "tests",
     "README.md",

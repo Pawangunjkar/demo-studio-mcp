@@ -18,15 +18,16 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 _HOME = tempfile.mkdtemp(prefix="demo-studio-render-")
 os.environ["DEMO_STUDIO_HOME"] = _HOME
 os.environ["DEMO_STUDIO_CACHE_DIR"] = str(Path(_HOME) / "creds")
 os.environ["DEMO_STUDIO_ALLOW_FILE_URLS"] = "1"
 
-from binaries import chromium_executable, resolve_ffmpeg  # noqa: E402
+from demo_studio_mcp.binaries import chromium_executable, resolve_ffmpeg  # noqa: E402
 
 
 def _need_media(test: unittest.TestCase) -> None:
@@ -39,7 +40,7 @@ def _need_media(test: unittest.TestCase) -> None:
 class RenderIntegrationTests(unittest.TestCase):
     def test_flow_preview_frames_differ(self):
         _need_media(self)
-        import server
+        from demo_studio_mcp import server
 
         created = server.demo_create_project(
             name="Preview Flow", theme="saas-dark", aspect_ratio="16:9", fps=24, resolution="1280x720"
@@ -73,7 +74,7 @@ class RenderIntegrationTests(unittest.TestCase):
 
     def test_cancel_render_stops_quickly(self):
         _need_media(self)
-        import server
+        from demo_studio_mcp import server
 
         created = server.demo_create_project(
             name="Cancel Me", theme="minimal", aspect_ratio="16:9", fps=24, resolution="1280x720"
@@ -105,7 +106,7 @@ class RenderIntegrationTests(unittest.TestCase):
 
     def test_local_web_recording_renders(self):
         _need_media(self)
-        import server
+        from demo_studio_mcp import server
 
         page = Path(_HOME) / "walk.html"
         page.write_text(

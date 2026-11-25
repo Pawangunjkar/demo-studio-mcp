@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
-from models import WebAction
+from demo_studio_mcp.models import WebAction
 
 ROOT = Path(__file__).resolve().parent
 OVERLAY = ROOT / "templates" / "cursor_overlay.js"

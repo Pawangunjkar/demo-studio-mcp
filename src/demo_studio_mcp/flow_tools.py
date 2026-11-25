@@ -15,9 +15,9 @@ from typing import Annotated
 from mcp_types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from flow_layout import layout_flow, summary
-from models import BUILTIN_ICONS, MAX_FLOW_NODES, WARN_FLOW_NODES, FlowScene, FlowSpec
-from project_store import ProjectStore, fmt_err, fmt_ok, fmt_warn
+from demo_studio_mcp.flow_layout import layout_flow, summary
+from demo_studio_mcp.models import BUILTIN_ICONS, MAX_FLOW_NODES, WARN_FLOW_NODES, FlowScene, FlowSpec
+from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok, fmt_warn
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
@@ -167,6 +167,6 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
             return fmt_warn("Flow scene added with warnings", lines, payload)
         return fmt_ok("Flow scene added", lines, payload)
 
-    import flow_tools as _self
+    from demo_studio_mcp import flow_tools as _self
     _self.demo_validate_flow_spec = demo_validate_flow_spec
     _self.demo_add_flow_diagram_scene = demo_add_flow_diagram_scene

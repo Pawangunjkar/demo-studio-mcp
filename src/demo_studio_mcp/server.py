@@ -7,8 +7,8 @@ Plans, animates, narrates and renders software demo videos.
 Category 1 and 2 tools live here. Other groups register from their modules.
 
 Usage:
-    uv run server.py                # stdio (Cursor, Claude Desktop, Claude Code)
-    uv run server.py --http         # streamable HTTP on PORT (default 8080)
+    uv run demo-studio-mcp           # stdio (Cursor, Claude Desktop, Claude Code)
+    uv run demo-studio-mcp --http    # streamable HTTP on PORT (default 8080)
 """
 
 from __future__ import annotations
@@ -25,16 +25,16 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 from starlette.responses import JSONResponse
 
-from binaries import chromium_executable, resolve_ffmpeg, resolve_ffprobe, tool_version
-from credential_store import CredentialStore
-from flow_tools import register_flow_tools
-from models import ALLOWED_RESOLUTIONS, THEMES
-from project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
-from prompts_resources import register_prompts_resources
-from recording_tools import register_recording_tools
-from render_jobs import JobManager
-from render_tools import register_render_tools
-from scene_tools import register_scene_tools
+from demo_studio_mcp.binaries import chromium_executable, resolve_ffmpeg, resolve_ffprobe, tool_version
+from demo_studio_mcp.credential_store import CredentialStore
+from demo_studio_mcp.flow_tools import register_flow_tools
+from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, THEMES
+from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
+from demo_studio_mcp.prompts_resources import register_prompts_resources
+from demo_studio_mcp.recording_tools import register_recording_tools
+from demo_studio_mcp.render_jobs import JobManager
+from demo_studio_mcp.render_tools import register_render_tools
+from demo_studio_mcp.scene_tools import register_scene_tools
 
 mcp = MCPServer(
     "demo-studio",
@@ -57,10 +57,10 @@ register_recording_tools(mcp, _store)
 register_render_tools(mcp, _store, _jobs)
 register_prompts_resources(mcp, _store)
 
-import flow_tools as _flow_tools
-import recording_tools as _recording_tools
-import render_tools as _render_tools
-import scene_tools as _scene_tools
+from demo_studio_mcp import flow_tools as _flow_tools
+from demo_studio_mcp import recording_tools as _recording_tools
+from demo_studio_mcp import render_tools as _render_tools
+from demo_studio_mcp import scene_tools as _scene_tools
 
 demo_add_title_scene = _scene_tools.demo_add_title_scene
 demo_add_screenshot_scene = _scene_tools.demo_add_screenshot_scene
@@ -361,7 +361,7 @@ def demo_delete_project(
 
 
 def _writable_root() -> str | None:
-    from project_store import data_root
+    from demo_studio_mcp.project_store import data_root
 
     try:
         root = data_root()

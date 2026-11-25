@@ -12,11 +12,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-import server  # noqa: E402
-from binaries import resolve_ffmpeg  # noqa: E402
+from demo_studio_mcp import server  # noqa: E402
+from demo_studio_mcp.binaries import resolve_ffmpeg  # noqa: E402
 
 FIXTURE = ROOT / "tests" / "fixtures" / "dashboard.png"
 
@@ -105,8 +106,8 @@ def _poll(job_id: str) -> dict:
 def _export_frames(project_id: str, mp4: Path) -> None:
     from PIL import Image
 
-    from ffmpeg_composer import scene_start_times
-    from subtitles import sentence_start_times
+    from demo_studio_mcp.ffmpeg_composer import scene_start_times
+    from demo_studio_mcp.subtitles import sentence_start_times
 
     project = server._store.load(project_id)
     durations = [scene.duration_sec or 0 for scene in project.scenes]

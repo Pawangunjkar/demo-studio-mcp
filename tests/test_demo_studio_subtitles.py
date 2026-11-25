@@ -11,11 +11,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from models import WordTiming  # noqa: E402
-from subtitles import (  # noqa: E402
+from demo_studio_mcp.models import WordTiming  # noqa: E402
+from demo_studio_mcp.subtitles import (  # noqa: E402
     align_words_to_script,
     cues_from_words,
     parse_srt,

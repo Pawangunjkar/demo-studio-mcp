@@ -17,11 +17,11 @@ from typing import Annotated
 from mcp_types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from ffmpeg_composer import VIDEO_EXTS
-from models import VideoClipScene, WebAction, WebRecordingScene, ZoomRegion
-from project_store import ProjectStore, fmt_err, fmt_ok
-from subtitles import cues_from_transcript
-from web_recorder import RecordingError, record_walkthrough, url_allowed
+from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS
+from demo_studio_mcp.models import VideoClipScene, WebAction, WebRecordingScene, ZoomRegion
+from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
+from demo_studio_mcp.subtitles import cues_from_transcript
+from demo_studio_mcp.web_recorder import RecordingError, record_walkthrough, url_allowed
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _OPEN = ToolAnnotations(open_world_hint=True)
@@ -170,7 +170,7 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
             return fmt_err(str(exc), "check the file paths and that the transcript is SRT or VTT")
         return fmt_ok("Audio imported", [f"scene_id: {scene_id}", f"audio: {audio_rel or '-'}", f"transcript: {text_rel or '-'}"])
 
-    import recording_tools as _self
+    from demo_studio_mcp import recording_tools as _self
     _self.demo_record_web_clip = demo_record_web_clip
     _self.demo_add_video_clip_scene = demo_add_video_clip_scene
     _self.demo_import_audio_or_transcript = demo_import_audio_or_transcript

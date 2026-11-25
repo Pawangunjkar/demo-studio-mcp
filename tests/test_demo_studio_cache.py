@@ -14,15 +14,16 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 _TMP = tempfile.mkdtemp(prefix="demo-studio-cache-")
 os.environ["DEMO_STUDIO_HOME"] = _TMP
 os.environ["DEMO_STUDIO_CACHE_DIR"] = str(Path(_TMP) / "creds")
 
-from models import TitleScene  # noqa: E402
-from project_store import (  # noqa: E402
+from demo_studio_mcp.models import TitleScene  # noqa: E402
+from demo_studio_mcp.project_store import (  # noqa: E402
     ProjectStore,
     cache_clip_path,
     content_hash,

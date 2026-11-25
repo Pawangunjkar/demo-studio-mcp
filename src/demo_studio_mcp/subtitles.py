@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from models import WordTiming
+from demo_studio_mcp.models import WordTiming
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 _SRT_TIME = re.compile(

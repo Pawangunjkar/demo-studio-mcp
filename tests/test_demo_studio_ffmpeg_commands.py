@@ -14,17 +14,18 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from ffmpeg_composer import (  # noqa: E402
+from demo_studio_mcp.ffmpeg_composer import (  # noqa: E402
     build_caption_command,
     build_concat_command,
     build_duck_script,
     build_xfade_script,
     write_concat_list,
 )
-from subtitles import Cue, write_lower_third_ass  # noqa: E402
+from demo_studio_mcp.subtitles import Cue, write_lower_third_ass  # noqa: E402
 
 
 class FfmpegCommandTests(unittest.TestCase):

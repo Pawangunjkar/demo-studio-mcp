@@ -14,8 +14,8 @@ from typing import Annotated
 from mcp_types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from models import Callout, KenBurns, PixelRect, ScreenshotScene, TitleScene
-from project_store import ProjectStore, fmt_err, fmt_ok
+from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, TitleScene
+from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
@@ -178,7 +178,7 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
             return fmt_err(str(exc), "the scene was not deleted")
         return fmt_ok("Scene deleted", [f"scene_id: {scene_id}"])
 
-    import scene_tools as _self
+    from demo_studio_mcp import scene_tools as _self
     _self.demo_add_title_scene = demo_add_title_scene
     _self.demo_add_screenshot_scene = demo_add_screenshot_scene
     _self.demo_reorder_scenes = demo_reorder_scenes

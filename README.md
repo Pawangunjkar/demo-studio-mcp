@@ -115,7 +115,7 @@ cd demo-studio-mcp
 uv venv --python C:/Users/pawan/AppData/Local/Programs/Python/Python314/python.exe
 uv sync
 uv run playwright install chromium
-uv run server.py
+uv run demo-studio-mcp
 ```
 
 On macOS or Linux, `uv sync` with any Python 3.10+ is enough. On this Windows machine, pydantic is pinned to 2.13.5 because a newer pydantic-core is blocked by App Control. See `DECISIONS.md`.
@@ -145,7 +145,7 @@ Smithery reads `smithery.yaml`. Align the `uvx` package name with the published 
         "run",
         "--directory",
         "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp",
-        "server.py"
+        "demo-studio-mcp"
       ]
     }
   }
@@ -155,7 +155,7 @@ Smithery reads `smithery.yaml`. Align the `uvx` package name with the published 
 ### 2. Claude Code
 
 ```bash
-claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace\demo-studio-mcp server.py
+claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace\demo-studio-mcp demo-studio-mcp
 ```
 
 ### 3. Claude Desktop
@@ -165,7 +165,7 @@ claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "server.py"]
+      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
@@ -180,7 +180,7 @@ claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "server.py"]
+      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
@@ -193,7 +193,7 @@ claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "server.py"]
+      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
@@ -206,7 +206,7 @@ claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "server.py"]
+      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }

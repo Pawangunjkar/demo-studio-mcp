@@ -16,8 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml README.md LICENSE* ./
-COPY *.py ./
-COPY templates ./templates
+COPY src ./src
 
 RUN pip install --no-cache-dir . \
     && python -m playwright install --with-deps chromium \
@@ -33,4 +32,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
     CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8080')+'/health')" || exit 1
 
-CMD ["python", "-m", "server"]
+CMD ["python", "-m", "demo_studio_mcp"]

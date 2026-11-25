@@ -20,8 +20,8 @@ from mcp.server.mcpserver import Context
 from mcp_types import ToolAnnotations
 from pydantic import Field
 
-from binaries import probe_duration
-from ffmpeg_composer import (
+from demo_studio_mcp.binaries import probe_duration
+from demo_studio_mcp.ffmpeg_composer import (
     build_caption_command,
     build_duck_script,
     build_loudnorm_script,
@@ -33,11 +33,11 @@ from ffmpeg_composer import (
     scene_start_times,
     write_concat_list,
 )
-from flow_renderer import CaptureCancelled, capture_html_png, capture_html_to_mp4, render_flow_html, render_title_html
-from models import FlowScene, Project, RenderJob, ScreenshotScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
-from project_store import ProjectStore, cache_clip_path, content_hash, fmt_err, fmt_ok
-from screenshot_animator import render_screenshot_html
-from subtitles import (
+from demo_studio_mcp.flow_renderer import CaptureCancelled, capture_html_png, capture_html_to_mp4, render_flow_html, render_title_html
+from demo_studio_mcp.models import FlowScene, Project, RenderJob, ScreenshotScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
+from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, content_hash, fmt_err, fmt_ok
+from demo_studio_mcp.screenshot_animator import render_screenshot_html
+from demo_studio_mcp.subtitles import (
     Cue,
     align_words_to_script,
     cues_from_transcript,
@@ -48,7 +48,7 @@ from subtitles import (
     write_srt,
     write_vtt,
 )
-from tts_engine import get_provider, scene_duration, shift_timings, synthesize_to_file
+from demo_studio_mcp.tts_engine import get_provider, scene_duration, shift_timings, synthesize_to_file
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
@@ -233,7 +233,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             return fmt_err(f"job not found: {job_id}", "check the job id")
         return fmt_ok("Cancel requested", [f"job_id: {job_id}", f"state: {job.state}"])
 
-    import render_tools as _self
+    from demo_studio_mcp import render_tools as _self
     _self.demo_preview_frame = demo_preview_frame
     _self.demo_render_project = demo_render_project
     _self.demo_get_render_status = demo_get_render_status
@@ -252,7 +252,7 @@ def render_storyboard(project: Project, store: ProjectStore, job: RenderJob, pro
     voice = job.voice or project.settings.default_voice
     provider_name = job.tts_provider or "edge"
     progress("tts", 8, None)
-    from server import _credentials
+    from demo_studio_mcp.server import _credentials
 
     provider = get_provider(provider_name, _credentials)
     for scene in project.scenes:
@@ -342,7 +342,7 @@ def _prepare_audio(project, scene, provider, voice: str, provider_name: str) -> 
         scene.word_timings = shift_timings(align_words_to_script(scene.narration_script, words), settings.scene_padding_before_sec)
     elif not scene.word_timings:
         duration = probe_duration(path)
-        from tts_engine import estimate_timings
+        from demo_studio_mcp.tts_engine import estimate_timings
 
         estimated = align_words_to_script(scene.narration_script, estimate_timings(scene.narration_script, duration))
         scene.word_timings = shift_timings(estimated, settings.scene_padding_before_sec)
@@ -521,7 +521,7 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
             shutil.copy2(clips[0], joined)
         elif transition == "none":
             listing = write_concat_list(clips, work / "concat.txt")
-            from ffmpeg_composer import build_concat_command
+            from demo_studio_mcp.ffmpeg_composer import build_concat_command
 
             run_ffmpeg(build_concat_command(ffmpeg, listing, joined), log, max(90, total * 4 + 60))
         else:
@@ -628,7 +628,7 @@ def _audio_file(project, scene) -> Path | None:
 def _last_step(scene, audio: float) -> float:
     if not isinstance(scene, FlowScene):
         return 0
-    from subtitles import sentence_start_times, step_time
+    from demo_studio_mcp.subtitles import sentence_start_times, step_time
 
     duration_guess = max(audio, 2.0)
     times = sentence_start_times(scene.narration_script or "", scene.word_timings, duration_guess)

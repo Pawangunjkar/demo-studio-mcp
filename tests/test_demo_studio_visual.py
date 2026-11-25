@@ -20,15 +20,17 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+for _path in (ROOT, SRC):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 _HOME = tempfile.mkdtemp(prefix="demo-studio-visual-")
 os.environ["DEMO_STUDIO_HOME"] = _HOME
 os.environ["DEMO_STUDIO_CACHE_DIR"] = str(Path(_HOME) / "creds")
 
-from binaries import chromium_executable, resolve_ffmpeg  # noqa: E402
-from models import WordTiming  # noqa: E402
+from demo_studio_mcp.binaries import chromium_executable, resolve_ffmpeg  # noqa: E402
+from demo_studio_mcp.models import WordTiming  # noqa: E402
 
 FLOW = {
     "layout": "left_to_right",
@@ -90,8 +92,8 @@ class VisualTests(unittest.TestCase):
     def setUpClass(cls):
         if not resolve_ffmpeg() or not chromium_executable():
             return
-        import render_tools
-        import server
+        from demo_studio_mcp import render_tools
+        from demo_studio_mcp import server
 
         render_tools.synthesize_to_file = _fake_speech
         created = server.demo_create_project(
@@ -425,7 +427,7 @@ class VisualTests(unittest.TestCase):
     def _open_flow(self, spec: dict, duration: float, narration_script: str | None = None):
         from playwright.sync_api import sync_playwright
 
-        from flow_renderer import render_flow_html
+        from demo_studio_mcp.flow_renderer import render_flow_html
 
         added = self.server.demo_add_flow_diagram_scene(
             project_id=self.project_id,

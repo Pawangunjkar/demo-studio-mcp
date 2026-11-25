@@ -11,11 +11,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from flow_layout import layout_flow  # noqa: E402
-from models import FlowSpec  # noqa: E402
+from demo_studio_mcp.flow_layout import layout_flow  # noqa: E402
+from demo_studio_mcp.models import FlowSpec  # noqa: E402
 
 
 def _spec(**extra) -> FlowSpec:
@@ -75,7 +76,7 @@ class FlowLayoutTests(unittest.TestCase):
         self.assertLessEqual(small.zoom, 1.5)
 
     def test_camera_mode_is_guided_or_static(self):
-        from flow_tools import validate_flow_payload
+        from demo_studio_mcp.flow_tools import validate_flow_payload
 
         payload = _spec().model_dump(by_alias=True)
         spec, errors, _warnings = validate_flow_payload(payload)
@@ -93,7 +94,7 @@ class FlowLayoutTests(unittest.TestCase):
     def test_position_override(self):
         spec = _spec()
         spec.nodes[0].position = {"x": 0.1, "y": 0.2}  # type: ignore[assignment]
-        from models import NormPoint
+        from demo_studio_mcp.models import NormPoint
 
         spec.nodes[0].position = NormPoint(x=0.1, y=0.2)
         laid = layout_flow(spec, 1920, 1080)

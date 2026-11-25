@@ -3,7 +3,7 @@ Stdio transport test for Demo Studio MCP.
 
 Author: Pawan Gunjkar (pawangunjkar@gmail.com)
 
-Starts server.py and checks that every stdout line is JSON-RPC.
+Starts demo_studio_mcp and checks that every stdout line is JSON-RPC.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
 
 
 class StdioTests(unittest.TestCase):
@@ -26,12 +27,12 @@ class StdioTests(unittest.TestCase):
         env["DEMO_STUDIO_HOME"] = home
         env["DEMO_STUDIO_CACHE_DIR"] = str(Path(home) / "creds")
         env["MCP_TRANSPORT"] = "stdio"
-        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
         python = ROOT / ".venv" / "Scripts" / "python.exe"
         if not python.is_file():
             python = Path(sys.executable)
         process = subprocess.Popen(
-            [str(python), str(ROOT / "server.py")],
+            [str(python), "-m", "demo_studio_mcp"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

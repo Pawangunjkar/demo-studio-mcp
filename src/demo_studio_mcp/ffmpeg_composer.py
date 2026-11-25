@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from binaries import ffmpeg_timeout, resolve_ffmpeg
+from demo_studio_mcp.binaries import ffmpeg_timeout, resolve_ffmpeg
 
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv"}
 

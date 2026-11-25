@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 
-from models import BRAND_DEFAULTS, THEMES
-from project_store import ProjectStore
+from demo_studio_mcp.models import BRAND_DEFAULTS, THEMES
+from demo_studio_mcp.project_store import ProjectStore
 
 
 def register_prompts_resources(mcp, store: ProjectStore) -> None:

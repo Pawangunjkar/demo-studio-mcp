@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from models import (
+from demo_studio_mcp.models import (
     RENDERER_VERSION,
     BRAND_DEFAULTS,
     Brand,

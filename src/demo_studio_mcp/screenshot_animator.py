@@ -14,8 +14,8 @@ from pathlib import Path
 from markupsafe import Markup
 from PIL import Image
 
-from flow_renderer import ENV, _css, _write_html
-from models import Project, ScreenshotScene
+from demo_studio_mcp.flow_renderer import ENV, _css, _write_html
+from demo_studio_mcp.models import Project, ScreenshotScene
 
 
 def render_screenshot_html(project: Project, scene: ScreenshotScene, duration: float, folder: Path) -> Path:

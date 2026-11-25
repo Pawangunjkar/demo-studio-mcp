@@ -16,8 +16,8 @@ from typing import Protocol
 
 import httpx
 
-from binaries import probe_duration
-from models import Settings, WordTiming
+from demo_studio_mcp.binaries import probe_duration
+from demo_studio_mcp.models import Settings, WordTiming
 
 
 class TTSProvider(Protocol):

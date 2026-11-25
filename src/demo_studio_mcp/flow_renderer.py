@@ -17,11 +17,11 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from binaries import ffmpeg_timeout, resolve_ffmpeg
-from ffmpeg_composer import require_ffmpeg
-from flow_layout import layout_flow
-from models import FlowScene, Project, TitleScene, theme_css
-from subtitles import sentence_start_times, step_time
+from demo_studio_mcp.binaries import ffmpeg_timeout, resolve_ffmpeg
+from demo_studio_mcp.ffmpeg_composer import require_ffmpeg
+from demo_studio_mcp.flow_layout import layout_flow
+from demo_studio_mcp.models import FlowScene, Project, TitleScene, theme_css
+from demo_studio_mcp.subtitles import sentence_start_times, step_time
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "templates"

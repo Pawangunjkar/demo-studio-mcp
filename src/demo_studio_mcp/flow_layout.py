@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from models import FlowSpec
+from demo_studio_mcp.models import FlowSpec
 
 
 @dataclass

@@ -2,14 +2,14 @@ version: 1
 name: pawangunjkar-demo-studio-mcp
 description: "Plan, animate, narrate and render software demo videos: flow diagrams, annotated screenshots, scripted web recordings, TTS narration, and FFmpeg composition."
 runtime: python
-entry: server.py
+entry: src/demo_studio_mcp/server.py
 
 build:
-  command: python -m py_compile server.py
+  command: pip install --no-deps . && python -m py_compile src/demo_studio_mcp/server.py
 
 startCommand:
   type: http
-  command: python -m server --http
+  command: python -m demo_studio_mcp --http
 
 credentials_mode: per_user
 credentials:

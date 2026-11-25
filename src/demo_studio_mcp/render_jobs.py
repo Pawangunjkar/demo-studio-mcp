@@ -15,8 +15,8 @@ import threading
 import uuid
 from pathlib import Path
 
-from models import Project, RenderJob
-from project_store import ProjectStore, _atomic_write, utc_now
+from demo_studio_mcp.models import Project, RenderJob
+from demo_studio_mcp.project_store import ProjectStore, _atomic_write, utc_now
 
 class JobManager:
     def __init__(self, store: ProjectStore):
@@ -95,8 +95,8 @@ class JobManager:
         self._persist(job)
 
     def _run(self, job_id: str) -> None:
-        from flow_renderer import CaptureCancelled
-        from render_tools import RenderCancelled, render_storyboard
+        from demo_studio_mcp.flow_renderer import CaptureCancelled
+        from demo_studio_mcp.render_tools import RenderCancelled, render_storyboard
 
         job = self.get(job_id)
         if job is None or job.cancel_requested:

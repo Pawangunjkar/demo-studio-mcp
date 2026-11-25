@@ -66,7 +66,7 @@ smithery publish
 
 ## 3. Submit to MCPize
 
-`mcpize.yaml` describes the hosted HTTP build (`python -m server --http`).
+`mcpize.yaml` describes the hosted HTTP build (`python -m demo_studio_mcp --http`).
 
 1. Open [https://mcpize.com](https://mcpize.com).
 2. Create a server named `pawangunjkar-demo-studio-mcp`.
