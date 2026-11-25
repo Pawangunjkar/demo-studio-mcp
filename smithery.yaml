@@ -1,0 +1,43 @@
+# Smithery.ai configuration — https://smithery.ai/docs/build/publish
+# Submit this repo at https://smithery.ai after publishing to PyPI
+
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      DEMO_STUDIO_HOME:
+        type: string
+        description: Directory for projects, renders, and job files
+      DEMO_STUDIO_CACHE_DIR:
+        type: string
+        description: Directory for optional TTS credential cache
+      DEMO_STUDIO_FFMPEG:
+        type: string
+        description: Path to ffmpeg
+      DEMO_STUDIO_FFPROBE:
+        type: string
+        description: Path to ffprobe
+      DEMO_STUDIO_RENDER_WORKERS:
+        type: string
+        description: Number of background render workers
+      DEMO_STUDIO_ALLOW_FILE_URLS:
+        type: string
+        description: Set to 1 to allow file:// web recordings
+      OPENAI_API_KEY:
+        type: string
+        description: Optional OpenAI TTS key
+      ELEVENLABS_API_KEY:
+        type: string
+        description: Optional ElevenLabs TTS key
+    required: []
+  commandFunction: |-
+    (config) => ({
+      command: 'uvx',
+      args: ['pawangunjkar-demo-studio-mcp'],
+      env: Object.fromEntries(
+        Object.entries(config).filter(([_, v]) => v != null && v !== '')
+      )
+    })
+  exampleConfig:
+    DEMO_STUDIO_HOME: "/tmp/demo-studio"

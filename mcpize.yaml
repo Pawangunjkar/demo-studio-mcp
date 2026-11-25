@@ -1,0 +1,27 @@
+version: 1
+name: pawangunjkar-demo-studio-mcp
+description: "Plan, animate, narrate and render software demo videos: flow diagrams, annotated screenshots, scripted web recordings, TTS narration, and FFmpeg composition."
+runtime: python
+entry: server.py
+
+build:
+  command: python -m py_compile server.py
+
+startCommand:
+  type: http
+  command: python -m server --http
+
+credentials_mode: per_user
+credentials:
+  - name: OPENAI_API_KEY
+    description: "Optional OpenAI API key for the openai TTS provider."
+    required: false
+    placeholder: "sk-..."
+  - name: ELEVENLABS_API_KEY
+    description: "Optional ElevenLabs API key for the elevenlabs TTS provider."
+    required: false
+    placeholder: "elevenlabs-key"
+  - name: DEMO_STUDIO_HOME
+    description: "Writable directory for projects, renders, and job files."
+    required: false
+    placeholder: "/tmp/demo-studio"
