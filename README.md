@@ -1,6 +1,6 @@
 # 🎬 Demo Studio MCP Server
 
-> An MCP server that turns a JSON storyboard into an MP4 software demo: animated flow diagrams, annotated screenshots, scripted web recordings, narration, and burned captions.
+> A Python **Model Context Protocol (MCP)** server (official `mcp` 2.x SDK) that turns a structured JSON storyboard into a narrated MP4 software demo video — combining animated architecture flow diagrams, annotated screenshots, scripted web recordings, text-to-speech voiceover, and SRT/VTT captions via FFmpeg.
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![MCP Protocol](https://img.shields.io/badge/protocol-MCP-green.svg)](https://modelcontextprotocol.io/)
@@ -8,498 +8,310 @@
 
 ---
 
-## 🚀 Hosted Cloud (MCPize.com) & Pro Agent Skill Bundles (Agensi.io)
-
-Use this server locally for free over `stdio` (`uvx`), or subscribe to the hosted cloud endpoints on **[MCPize.com](https://mcpize.com)** paired with production `SKILL.md` playbooks on **[Agensi.io](https://agensi.io)**:
-
-| Tier | Offering | Cloud Runtime ([MCPize.com](https://mcpize.com)) | Pro Playbook ([Agensi.io](https://agensi.io)) | What's Included |
-| :--- | :--- | :---: | :---: | :--- |
-| **Free Demo** | Starter Access | `TBD` | `TBD` | Local stdio server and the sample storyboard |
-| **Individual Pro** *(This Repo)* | **`demo-studio-mcp`** | **`TBD`** *(`pawangunjkar-demo-studio-mcp`)* | `demo-studio-mcp-pro` (`TBD`) | All **20 storyboard, capture, and render tools** plus 4 demo workflows |
-| **3-in-1 Bundle** | **Production demo pipeline** | **`TBD`** | `TBD` | Placeholder for a later bundle |
-| **6-in-1 Master Suite** | **Enterprise SDLC Orchestrator** | **`TBD`** | `TBD` | Placeholder for a later suite |
-
----
-
 ## 📋 Table of Contents
 
 - [Overview](#-overview)
 - [Key Features](#-key-features)
-- [Architecture](#️-architecture)
+- [How It Works](#-how-it-works)
+- [Project Layout](#-project-layout)
 - [Prerequisites](#-prerequisites)
 - [Installation & Setup](#-installation--setup)
-- [Configuring Your AI IDE](#️-configuring-your-ai-ide)
+- [Configuring Your AI Client](#-configuring-your-ai-client)
 - [Environment Variables](#-environment-variables)
-- [Complete Tool Reference](#-complete-tool-reference)
-- [Example Workflow](#️-example-workflow)
+- [Complete Tool Reference (20 tools)](#-complete-tool-reference-20-tools)
+- [MCP Prompts & Resources](#-mcp-prompts--resources)
+- [Example Workflow](#-example-workflow)
 - [Security Best Practices](#-security-best-practices)
-- [Troubleshooting](#️-troubleshooting)
-- [Author & Contact](#-author--contact)
-- [License](#-license)
+- [Troubleshooting](#-troubleshooting)
+- [Development & Tests](#-development--tests)
+- [Author & License](#-author--license)
 
 ---
 
 ## 🌐 Overview
 
-**Demo Studio MCP Server** is a Python application built with the official MCP Python SDK 2.x. An agent creates a project, adds scenes, and renders an MP4 plus SRT. A second render reuses any scene whose content hash is unchanged.
+Instead of recording raw desktop screens, **Demo Studio MCP Server** builds software walkthroughs programmatically from a storyboard (`project.json`). An AI assistant creates a project, adds scenes, previews individual frames, and runs a render job to produce a finished `.mp4` and `.srt` (plus optional `.vtt`).
 
-### How is this different from screen recorders?
-
-A screen recorder captures whatever is on the desktop. This server builds the demo from a storyboard: flow diagrams are laid out and animated frame by frame, screenshots get a Ken Burns move and callouts, and a web walkthrough is a list of Playwright actions with a visible cursor. Narration timing sets the scene length. The voice carries the explanation. Subtitles are written to an SRT file and are not burned into the picture unless `burn_subtitles` is true. Nothing here needs a paid API key. edge-tts is the default voice.
-
-In HTTP mode the paths you pass are on the **server's disk**, not the machine where the chat client runs. This version has no upload endpoint. Use stdio when the files live on your computer.
+- **Voice-led demos by default:** Narration timing drives scene durations. Subtitles are always written to an `.srt` sidecar file and are **not** burned into the video unless `burn_subtitles=true`.
+- **Zero paid keys required:** `edge-tts` is the default narration engine; OpenAI and ElevenLabs TTS are optional when you provide an API key.
+- **Incremental scene cache:** Every scene is hashed (`content_hash`) from its inputs, theme, settings, audio, and `RENDERER_VERSION` — re-rendering skips unchanged scenes.
+- **Local stdio or HTTP:** Use `stdio` for local IDEs (files read directly from your disk), or `streamable-http` / `sse` for containerized deployments. *(Note: HTTP mode reads/writes paths on the server's filesystem; there is no file upload endpoint.)*
 
 ---
 
 ## ✨ Key Features
 
-| Feature | Description |
+| Feature | Details |
 |---|---|
-| **Flow diagrams** | Nodes, groups, Bezier edges, moving packets, and a camera that moves to the active step |
-| **Annotated screenshots** | Window chrome, Ken Burns, spotlight, callouts |
-| **Web walkthroughs** | Scripted Playwright actions and a visible cursor |
-| **Video clips** | Trim, speed, and zoom an existing recording |
-| **Narration** | edge-tts by default; OpenAI and ElevenLabs when a key is stored |
-| **Captions** | SRT and VTT sidecars, burned lower-third or word-highlight captions |
-| **Cache** | Unchanged scenes are skipped on the next render |
-| **stdio and HTTP** | Local IDEs use stdio. Containers use streamable HTTP |
+| **Animated Flow Diagrams** | Pure-Python rank layout + barycenter crossing minimization + cubic Bezier edges, paired with Chromium/GSAP capture: browser-measured node cards, frame-proportional gaps, edge-label chips, glowing packets, pulsing active halos, short step pills, and `guided` (overview → step focus → overview) or `static` camera modes. |
+| **Annotated Screenshots** | Optional macOS or browser window chrome, smooth Ken Burns pan/zoom, spotlight dimming around highlighted regions with accent outlines, and callout badges. |
+| **Scripted Web Walkthroughs** | Playwright browser automation (`goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for`) with a visible animated cursor overlay. |
+| **Video Clips & Title Cards** | Trim, speed-adjust (`0.25x`–`4x`), and zoom existing `.mp4`/`.mov`/`.webm`/`.mkv` clips, plus themed intro/section/outro title cards. |
+| **TTS & Punctuation-Safe Captions** | Word-level alignment (`edge-tts` WordBoundary events or duration estimation) with `align_words_to_script` restoring script punctuation; writes SRT/VTT sidecars and optional lower-third or word-highlight ASS burned subtitles. |
+| **FFmpeg Composition** | Normalizes clips to target resolution/fps, joins with `xfade`/`acrossfade` transitions or concat demuxer, applies loudness normalization (`loudnorm` with digital-silence guard) and optional background-music ducking, and cleans temporary work files from `scenes/_compose/` after writing deliverables to `out/`. |
+| **Background Jobs & Previews** | Asynchronous `JobManager` worker threads with progress percentages, cancellation support, and single-frame `demo_preview_frame` inspection before rendering. |
 
 ---
 
-## 🏗️ Architecture
+## ⚙️ How It Works
 
+```text
+AI Client (Cursor, Claude, Antigravity, VS Code, Windsurf)
+        │
+        │  MCP (stdio by default, or streamable-http / sse)
+        ▼
+demo_studio_mcp.server (MCPServer — 20 tools, 2 prompts, 3 resources, /health)
+        ├── ProjectStore (project_store.py, models.py)
+        │     ├── Stores storyboard in <project>/project.json (atomic writes)
+        │     ├── Copies external media into <project>/assets/
+        │     └── Computes per-scene SHA-256 content_hash for cache reuse
+        ├── Narration & Captions (tts_engine.py, subtitles.py)
+        │     ├── Synthesizes audio (edge-tts / OpenAI / ElevenLabs) + word timings
+        │     └── Restores punctuation, builds SRT/VTT cues & ASS karaoke/lower-third
+        ├── Scene Renderers
+        │     ├── flow_layout.py + flow_renderer.py -> Chromium + GSAP seekTo() -> MP4
+        │     ├── screenshot_animator.py -> Chromium + GSAP Ken Burns/spotlight -> MP4
+        │     ├── web_recorder.py -> Playwright actions + cursor_overlay.js -> WebM
+        │     └── ffmpeg_composer.py -> video clip trim / speed / zoom
+        └── JobManager + FFmpeg Composition (render_jobs.py, render_tools.py)
+              ├── Renders/reuses cached scene clips in <project>/scenes/<hash>.mp4
+              ├── Composes transitions, loudnorm/ducking & optional captions in scenes/_compose/<id>/
+              └── Writes final MP4 + SRT (+ optional VTT) to <project>/out/ and removes temp work dir
 ```
-AI IDE (Cursor, Claude, Antigravity, VS Code, Windsurf)
-        |
-        |  MCP stdio or streamable HTTP
-        v
-demo-studio-mcp
-   |-- project.json storyboard
-   |-- flow layout + HTML/GSAP
-   |-- screenshot animator
-   |-- Playwright (frames or web video)
-   |-- edge-tts / optional cloud TTS
-   v
-FFmpeg: normalize, xfade, loudnorm, duck music, burn captions
-        |
-        v
-out/<slug>-<render>.mp4 + .srt
+
+1. **Create & Populate:** Call `demo_create_project`, then add title, flow diagram, screenshot, web recording, or video clip scenes. Input assets are copied inside the project folder so renders stay self-contained.
+2. **Preview First:** Call `demo_preview_frame` at any timestamp to inspect a PNG of a scene (and adjust layout, highlights, or camera mode) before running a full video encode.
+3. **Render & Cache:** `demo_render_project` runs in a background worker (`async_mode=true` by default). Each scene checks `scenes/<content_hash>.mp4`; unchanged scenes are skipped on subsequent renders.
+4. **Clean Deliverables:** FFmpeg normalizes streams, applies `xfade` transitions and audio mastering inside `scenes/_compose/<render_id>/`, writes `<slug>-<render_id>.mp4` and `.srt` to `out/`, and removes the `_compose` work folder on success (or preserves it with `compose.log` if composition fails).
+
+---
+
+## 📁 Project Layout
+
+```text
+demo-studio-mcp/
+├── src/demo_studio_mcp/
+│   ├── __init__.py              # Package metadata
+│   ├── __main__.py              # `python -m demo_studio_mcp` entry point
+│   ├── server.py                # MCPServer setup, Category 1-2 tools, /health, CLI transport
+│   ├── models.py                # Pydantic storyboard/scene/theme models & RENDERER_VERSION
+│   ├── project_store.py         # Project CRUD, atomic JSON writes, asset copy, content hashing
+│   ├── scene_tools.py           # Title, screenshot, reorder, and delete scene tools
+│   ├── flow_tools.py            # FlowSpec validation and flow diagram scene tool
+│   ├── flow_layout.py           # Graph ranking, cycle breaking, barycenter ordering, Bezier edges
+│   ├── flow_renderer.py         # Deterministic Chromium + GSAP frame capture & PNG preview
+│   ├── screenshot_animator.py   # Annotated screenshot HTML rendering
+│   ├── web_recorder.py          # Playwright scripted recording with cursor overlay
+│   ├── recording_tools.py       # Web recording, video clip, and audio/transcript import tools
+│   ├── tts_engine.py            # edge-tts, OpenAI, and ElevenLabs TTS providers
+│   ├── subtitles.py             # Word alignment, SRT/VTT generation, ASS burned captions
+│   ├── ffmpeg_composer.py       # FFmpeg filter graph builders (xfade, loudnorm, duck, captions)
+│   ├── render_jobs.py           # Background render job queue, state persistence, cancellation
+│   ├── render_tools.py          # Preview, render, status, cancel tools & final composition
+│   ├── prompts_resources.py     # MCP resources (demo://*) and planning prompts
+│   ├── credential_store.py      # Optional API key storage in cache dir
+│   ├── binaries.py              # ffmpeg/ffprobe/Chromium discovery & stderr duration parsing
+│   └── templates/               # Jinja2 HTML/SVG templates, cursor overlay JS, vendored GSAP
+├── examples/
+│   └── build_sample_demo.py     # End-to-end 1080p sample storyboard + cache-hit check
+├── tests/                       # 43 unittest tests (unit, stdio JSON-RPC, FFmpeg, Playwright visual)
+├── pyproject.toml               # Hatchling build config + `demo-studio-mcp` console script + ruff T20
+├── Dockerfile                   # Streamable HTTP container with FFmpeg + Chromium
+├── mcpize.yaml                  # Hosted HTTP runtime config
+└── smithery.yaml                # Smithery stdio config
 ```
 
 ---
 
 ## 📦 Prerequisites
 
-- Python 3.10 or newer (3.14 is what this repo was built with on Windows)
-- [uv](https://docs.astral.sh/uv/)
-- FFmpeg on `PATH`, or the binary shipped with `imageio-ffmpeg` (installed with this package)
-- Chromium for Playwright: `uv run playwright install chromium`
+- **Python 3.10+**
+- **[uv](https://docs.astral.sh/uv/)**
+- **FFmpeg** on `PATH` (or automatically resolved from the bundled `imageio-ffmpeg` dependency)
+- **Playwright Chromium:** `uv run playwright install chromium`
 
-`ffprobe` is optional. Without it, durations are read from `ffmpeg -i` stderr.
+`ffprobe` is optional — if absent, media durations are parsed from `ffmpeg -i` stderr.
 
 ---
 
 ## 📥 Installation & Setup
 
-### uvx
+### Run directly with `uvx` (once published)
 
 ```bash
 uvx demo-studio-mcp
 ```
 
-### Clone and sync
+### Clone and install locally
 
-```powershell
+```bash
 git clone https://github.com/Pawangunjkar/demo-studio-mcp.git
 cd demo-studio-mcp
-uv venv --python C:/Users/pawan/AppData/Local/Programs/Python/Python314/python.exe
 uv sync
 uv run playwright install chromium
 uv run demo-studio-mcp
 ```
 
-On macOS or Linux, `uv sync` with any Python 3.10+ is enough. On this Windows machine, pydantic is pinned to 2.13.5 because a newer pydantic-core is blocked by App Control. See `DECISIONS.md`.
-
-### Smithery
-
-```bash
-npx -y @smithery/cli install demo-studio-mcp --client cursor
-```
-
-Smithery reads `smithery.yaml`. Align the `uvx` package name with the published PyPI name before you submit. See `PUBLISHING.md`.
+> **Windows App Control note:** On Windows machines with Smart App Control, `uv.lock` pins `pydantic==2.13.5` and `pydantic-core==2.46.5` (and keeps `mcp>=2.3,<3`). Run `uv sync --locked` (or use the locked versions) rather than upgrading native wheels unnecessarily. See [DECISIONS.md](DECISIONS.md).
 
 ---
 
-## ⚙️ Configuring Your AI IDE
+## ⚙️ Configuring Your AI Client
 
-### 1. Cursor
-
-`.cursor/mcp.json` (this file is gitignored):
+### Cursor (`.cursor/mcp.json`)
 
 ```json
 {
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": [
-        "run",
-        "--directory",
-        "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp",
-        "demo-studio-mcp"
-      ]
+      "args": ["run", "--directory", "/absolute/path/to/demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
 ```
 
-### 2. Claude Code
+### Claude Code
 
 ```bash
-claude mcp add demo-studio -- uv run --directory C:\AI_Workspaces\Anti_Workspace\demo-studio-mcp demo-studio-mcp
+claude mcp add demo-studio -- uv run --directory /absolute/path/to/demo-studio-mcp demo-studio-mcp
 ```
 
-### 3. Claude Desktop
+### Claude Desktop / Antigravity / VS Code (Continue/Cline) / Windsurf
 
 ```json
 {
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
+      "args": ["run", "--directory", "/absolute/path/to/demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
 ```
 
-### 4. Antigravity (Google DeepMind)
-
-`mcp_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "demo-studio": {
-      "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
-    }
-  }
-}
-```
-
-### 5. VS Code with Continue / Cline
-
-```json
-{
-  "mcpServers": {
-    "demo-studio": {
-      "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
-    }
-  }
-}
-```
-
-### 6. Windsurf
-
-```json
-{
-  "mcpServers": {
-    "demo-studio": {
-      "command": "uv",
-      "args": ["run", "--directory", "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp", "demo-studio-mcp"]
-    }
-  }
-}
-```
+On Windows, use a path like `C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp`.
 
 ---
 
 ## 🔧 Environment Variables
 
+All settings are optional — see [`.env.example`](.env.example).
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `DEMO_STUDIO_HOME` | `~/demo-studio` | Projects, logs, and jobs |
-| `DEMO_STUDIO_CACHE_DIR` | `~/.demo-studio-mcp-cache` | Optional TTS key file and the edge-tts voice cache |
-| `DEMO_STUDIO_FFMPEG` | discovered, then imageio-ffmpeg | ffmpeg binary |
-| `DEMO_STUDIO_FFPROBE` | `ffprobe` on `PATH` | Probe binary. If missing, `ffmpeg -i` is parsed |
-| `DEMO_STUDIO_RENDER_WORKERS` | `1` | Background render threads |
-| `DEMO_STUDIO_ALLOW_FILE_URLS` | unset | Set to `1` to allow `file://` web recordings |
-| `OPENAI_API_KEY` | unset | Optional OpenAI TTS |
-| `ELEVENLABS_API_KEY` | unset | Optional ElevenLabs TTS |
-| `MCP_TRANSPORT` | `stdio` | `stdio`, `sse`, or `streamable-http` (`http` is the same as streamable HTTP) |
-| `PORT` | `8080` | HTTP port |
-| `HOST` | `0.0.0.0` | HTTP bind address |
-
-`--http` or a Cloud Run `K_SERVICE` value also selects streamable HTTP.
+| `DEMO_STUDIO_HOME` | `~/demo-studio` | Projects, scene caches, logs, and job files. |
+| `DEMO_STUDIO_CACHE_DIR` | `~/.demo-studio-mcp-cache` | Optional TTS credential store and voice cache. |
+| `DEMO_STUDIO_FFMPEG` | discovered, then `imageio-ffmpeg` | Custom `ffmpeg` binary path. |
+| `DEMO_STUDIO_FFPROBE` | `ffprobe` on `PATH` | Custom `ffprobe` path (falls back to `ffmpeg -i`). |
+| `DEMO_STUDIO_RENDER_WORKERS` | `1` | Concurrent background render threads. |
+| `DEMO_STUDIO_ALLOW_FILE_URLS` | unset | Set to `1` to allow `file://` URLs in `demo_record_web_clip`. |
+| `OPENAI_API_KEY` | unset | Optional OpenAI TTS key. |
+| `ELEVENLABS_API_KEY` | unset | Optional ElevenLabs TTS key. |
+| `MCP_TRANSPORT` | `stdio` | `stdio`, `sse`, or `streamable-http` (`http` aliases `streamable-http`; `--http` flag also works). |
+| `HOST` / `PORT` | `0.0.0.0` / `8080` | Bind address and port in HTTP mode. |
 
 ---
 
-## 🧰 Complete Tool Reference
+## 🧰 Complete Tool Reference (20 tools)
 
-Tools return plain text. Success starts with ✅, a warning with ⚠️, and an error with ❌. Structured results also include a fenced JSON block. A tool does not raise into the client.
+All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
-### Category 1: Environment and setup
+### Category 1: Environment & TTS Setup (3)
 
-#### `demo_check_environment`
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_check_environment` | *(none)* | Checks Python, ffmpeg, ffprobe, Playwright Chromium, `edge-tts`, and writable data root. |
+| `demo_set_tts_credentials` | `provider`, `api_key`, `save_to_cache` | Configures `openai` or `elevenlabs` key in memory (and optionally `credentials.json`). Never echoes keys. |
+| `demo_list_voices` | `provider`, `language` | Lists available voices for `edge`, `openai`, or `elevenlabs`. |
 
-No inputs. Reports Python, ffmpeg, ffprobe, Chromium, edge-tts, and whether the data root is writable. Each failure includes the command to run.
+### Category 2: Projects (4)
 
-```text
-demo_check_environment()
-```
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_create_project` | `name`, `output_dir?`, `theme`, `aspect_ratio`, `resolution?`, `fps` | Creates a project (`saas-dark`, `saas-light`, `terminal`, `minimal`; `16:9`, `9:16`, `1:1`; `24`/`30`/`60` fps). |
+| `demo_list_projects` | *(none)* | Lists project IDs, names, scene counts, and timestamps. |
+| `demo_get_project` | `project_id` | Returns settings, scene cache status table, and full project JSON. |
+| `demo_delete_project` | `project_id`, `confirm` | Dry-run preview unless `confirm=true`. |
 
-#### `demo_set_tts_credentials`
+### Category 3: Title & Screenshot Scenes (2)
 
-| Parameter | Meaning |
-|---|---|
-| `provider` | `openai` or `elevenlabs` |
-| `api_key` | Key. It is never printed back |
-| `save_to_cache` | Write `credentials.json` when true |
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_add_title_scene` | `project_id`, `title`, `subtitle?`, `narration_script?`, `badge_text?`, `style`, `duration_sec?` | Appends an `intro`, `section`, or `outro` title card. |
+| `demo_add_screenshot_scene` | `project_id`, `image_path`, `narration_script?`, `zoom_target?`, `highlights?`, `callouts?`, `window_frame`, `ken_burns` | Copies image into `assets/` and adds browser/macOS chrome, spotlights, callouts, and Ken Burns motion. |
 
-```text
-demo_set_tts_credentials(provider="openai", api_key="sk-...", save_to_cache=false)
-```
+### Category 4: Flow Diagrams (2)
 
-#### `demo_list_voices`
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_validate_flow_spec` | `flow_spec` | Validates FlowSpec JSON without saving; returns errors, warnings, and layout summary. |
+| `demo_add_flow_diagram_scene` | `project_id`, `title`, `flow_spec`, `narration_script?`, `theme?` | Adds an animated flow diagram scene (`steps` can align to `{"sentence": n}` or `{"time_sec": t}`). |
 
-| Parameter | Meaning |
-|---|---|
-| `provider` | `edge`, `openai`, or `elevenlabs` |
-| `language` | Optional filter such as `en` |
+Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud`, `user`, `lock`, `cache`, `function`, `generic`. Unknown icons fall back to `generic` with a warning; `> 8` nodes warns; `> 12` nodes errors. `camera_mode` supports `"guided"` (default: overview → step focus → overview) or `"static"`.
 
-```text
-demo_list_voices(provider="edge", language="en")
-```
+### Category 5: Web Recording, Video Clips & Audio (3)
 
-### Category 2: Projects
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_record_web_clip` | `project_id`, `url`, `actions`, `viewport?`, `narration_script?` | Records Playwright actions (`goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for`) with a visible cursor; `password` selectors are redacted in logs. |
+| `demo_add_video_clip_scene` | `project_id`, `video_path`, `start_sec?`, `end_sec?`, `speed`, `narration_script?`, `mute_original_audio`, `zoom_regions?` | Imports `.mp4`/`.mov`/`.webm`/`.mkv`, trims, adjusts speed (`0.25`–`4`), and applies zoom regions. |
+| `demo_import_audio_or_transcript` | `project_id`, `scene_id?`, `audio_path?`, `transcript_path?` | Imports custom audio and/or SRT/VTT timings (preserving exact imported cue times). |
 
-#### `demo_create_project`
+### Category 6: Storyboard Editing (2)
 
-| Parameter | Meaning |
-|---|---|
-| `name` | Display name |
-| `output_dir` | Optional existing folder. Default is the data root |
-| `theme` | `saas-dark`, `saas-light`, `terminal`, `minimal` |
-| `aspect_ratio` | `16:9`, `9:16`, `1:1` |
-| `resolution` | Optional `WxH` that must match the aspect |
-| `fps` | `24`, `30`, or `60` |
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_reorder_scenes` | `project_id`, `ordered_scene_ids` | Reorders every scene ID in the storyboard. |
+| `demo_delete_scene` | `project_id`, `scene_id`, `confirm` | Dry-run description unless `confirm=true`. |
 
-```text
-demo_create_project(name="Order Service Walkthrough", theme="saas-dark", aspect_ratio="16:9", resolution="1920x1080", fps=30)
-```
+### Category 7: Preview & Render (4)
 
-#### `demo_list_projects`
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?` | Renders one PNG frame at `timestamp_sec` and returns its path and dimensions. |
+| `demo_render_project` | `project_id`, `voice?`, `tts_provider`, `bg_music_path?`, `burn_subtitles`, `caption_style`, `transition_type`, `async_mode`, `write_vtt?`, `overwrite` | Renders storyboard (default: `burn_subtitles=false`, `transition_type="fade"`, `async_mode=true`). |
+| `demo_get_render_status` | `job_id` | Returns state, stage, progress percent, output paths, and `log_path`. |
+| `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
 
-No inputs. Lists id, name, scene count, and last update.
+---
 
-#### `demo_get_project`
+## 🧩 MCP Prompts & Resources
 
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Id from create or list |
-
-Returns settings, a scene table with cache status, and JSON.
-
-#### `demo_delete_project`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project to remove |
-| `confirm` | Without `true`, the tool only describes the folder it would delete |
-
-### Category 3: Title and screenshot scenes
-
-#### `demo_add_title_scene`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `title` | Headline |
-| `subtitle` | Optional second line |
-| `narration_script` | Optional spoken text |
-| `badge_text` | Optional small label |
-| `style` | `intro`, `section`, or `outro` |
-| `duration_sec` | Used only when there is no narration |
-
-```text
-demo_add_title_scene(project_id="acme-api-3f9a1c", title="Order Service Walkthrough", subtitle="How a checkout request flows", style="intro")
-```
-
-#### `demo_add_screenshot_scene`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `image_path` | Existing image. It is copied into `assets/` |
-| `narration_script` | Optional |
-| `zoom_target` | JSON `{x,y,w,h}` in source pixels |
-| `highlights` | JSON list of `{x,y,w,h,label?,color?}` |
-| `callouts` | JSON list of `{x,y,text}` |
-| `window_frame` | `macos`, `browser`, or `none` |
-| `ken_burns` | `auto` or JSON `{start_scale,end_scale}` |
-
-```text
-demo_add_screenshot_scene(project_id="acme-api-3f9a1c", image_path="dashboard.png", window_frame="browser", highlights="[{\"x\":40,\"y\":80,\"w\":240,\"h\":80,\"label\":\"Orders\"}]", callouts="[{\"x\":160,\"y\":120,\"text\":\"New orders land here\"}]")
-```
-
-### Category 4: Flow diagrams
-
-#### `demo_validate_flow_spec`
-
-| Parameter | Meaning |
-|---|---|
-| `flow_spec` | FlowSpec JSON. Nothing is saved |
-
-Returns errors, warnings, and a layout summary.
-
-#### `demo_add_flow_diagram_scene`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `title` | Scene title |
-| `flow_spec` | FlowSpec JSON |
-| `narration_script` | Optional. Step `{"sentence": n}` follows this script |
-| `theme` | Optional theme override |
-
-```text
-demo_add_flow_diagram_scene(project_id="acme-api-3f9a1c", title="Checkout", flow_spec="{...}", narration_script="A user clicks Place Order. The gateway forwards it. The service stores the row.")
-```
-
-Built-in icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud`, `user`, `lock`, `cache`, `function`, `generic`. An unknown icon becomes `generic` and the tool warns. More than 12 nodes is an error. More than 8 is a warning.
-
-`camera_mode` is optional. `guided` (the default) holds a fit-all overview, zooms to each step between 1.25x and 1.5x, then eases back to the whole diagram. `static` leaves the camera at identity so the whole diagram stays in frame and only reveals, glows, and packets move. Any other value is an error from `demo_validate_flow_spec`.
-
-### Category 5: Recording, clips, and audio
-
-#### `demo_record_web_clip`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `url` | `http` or `https`. `file://` only when `DEMO_STUDIO_ALLOW_FILE_URLS=1` |
-| `actions` | JSON list. Types: `goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for` |
-| `viewport` | Optional JSON `{width,height}`. Default 1280x720 |
-| `narration_script` | Optional |
-
-A `fill` whose selector contains `password` is logged as `***`. If an action fails, the partial recording is kept and the tool returns ❌ with the action index.
-
-#### `demo_add_video_clip_scene`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `video_path` | `.mp4`, `.mov`, `.webm`, or `.mkv` |
-| `start_sec` / `end_sec` | Trim |
-| `speed` | `0.25` to `4` |
-| `narration_script` | Optional |
-| `mute_original_audio` | Default true |
-| `zoom_regions` | JSON list of `{start_sec,end_sec,x,y,w,h}` |
-
-#### `demo_import_audio_or_transcript`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `scene_id` | Empty means project level |
-| `audio_path` | Optional audio file, copied in |
-| `transcript_path` | Optional SRT or VTT, copied in |
-
-Imported transcript times are used as they are. They are not reflowed to the 42-character cue rules. A transcript without audio sets the scene duration from the last cue.
-
-### Category 6: Storyboard editing
-
-#### `demo_reorder_scenes`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `ordered_scene_ids` | JSON list of every scene id exactly once |
-
-#### `demo_delete_scene`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `scene_id` | Scene |
-| `confirm` | Without `true`, the tool only describes the delete |
-
-### Category 7: Preview and render
-
-#### `demo_preview_frame`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `scene_id` | Scene |
-| `timestamp_sec` | Time inside the scene |
-
-Returns the PNG path, width, and height.
-
-#### `demo_render_project`
-
-| Parameter | Meaning |
-|---|---|
-| `project_id` | Project |
-| `voice` | Optional. Default is the project voice (`en-US-AriaNeural`) |
-| `tts_provider` | `edge`, `openai`, or `elevenlabs` |
-| `bg_music_path` | Optional music file, copied in, ducked under narration |
-| `burn_subtitles` | Default false. The SRT is always written. Burn only when the video must be watched muted |
-| `caption_style` | `lower_third` (default) or `word_highlight`, used only when burning |
-| `transition_type` | `fade`, `wipeleft`, `slideup`, or `none` |
-| `async_mode` | Default true. Returns a job id immediately |
-| `overwrite` | Default false. Required to replace an existing final file |
-
-```text
-demo_render_project(project_id="acme-api-3f9a1c", async_mode=true, transition_type="fade")
-```
-
-#### `demo_get_render_status`
-
-| Parameter | Meaning |
-|---|---|
-| `job_id` | Id from the render tool |
-
-#### `demo_cancel_render`
-
-| Parameter | Meaning |
-|---|---|
-| `job_id` | Job to stop |
-
-The worker checks the flag between scenes and every 10 frames.
+- **Prompts:**
+  - `plan_demo_from_codebase(repo_path, audience, length_sec)` — guides an agent to map architecture and assemble a full storyboard.
+  - `design_animated_flow(system_description)` — generates and validates a `FlowSpec` JSON object.
+- **Resources:**
+  - `demo://projects` — JSON list of projects under `DEMO_STUDIO_HOME`.
+  - `demo://project/{project_id}/storyboard` — Markdown scene table and narration scripts.
+  - `demo://presets/themes` — Theme CSS variables and brand defaults.
 
 ---
 
 ## 🎞️ Example Workflow
 
-`examples/build_sample_demo.py` builds the acceptance demo:
+[`examples/build_sample_demo.py`](examples/build_sample_demo.py) builds and verifies a complete 1080p acceptance demo:
 
-1. Create a 1920x1080, 30 fps, `saas-dark` project.
-2. Intro title: "Order Service Walkthrough".
-3. Four-node checkout flow with three narration sentences and three steps.
-4. Browser-framed dashboard screenshot with one highlight and one callout.
-5. Outro: "Thanks for watching".
-6. `demo_render_project` with `async_mode=true`, burned captions, and a fade. Poll `demo_get_render_status` every 2 seconds.
+1. Creates a `1920x1080`, `30 fps`, `saas-dark` project (and generates `tests/fixtures/dashboard.png` if missing).
+2. Adds an intro title (`Order Service Walkthrough`), a 4-node checkout flow diagram (`Web Client` → `API Gateway` → `Order Service` → `PostgreSQL`), a browser-framed screenshot with spotlight & callout, and an outro card.
+3. Renders asynchronously with `burn_subtitles=false` and `transition_type="fade"`, polling `demo_get_render_status` every 2 seconds.
+4. Verifies the output MP4 via `ffmpeg` (`1920x1080`, `30 fps`, 1 H.264 stream, 1 AAC stream) and `.srt` sidecar, exports QA frames into `examples/qa_frames/`, and renders a second time asserting `scenes_cached=4` and `scenes_rendered=0`.
 
-The script checks the MP4 with ffmpeg: 1920x1080, 30 fps, one H.264 stream, one AAC stream. It then renders again and expects every scene to be cached.
-
-```powershell
-uv run python scripts/make_fixtures.py
+```bash
 uv run python examples/build_sample_demo.py
 ```
-
-`scripts/` is gitignored. The dashboard PNG is also written to `tests/fixtures/dashboard.png` when you run the fixture script, and the example generates that PNG itself if it is missing.
 
 ---
 
 ## 🔒 Security Best Practices
 
-- User files are copied into the project `assets/` folder. The render does not keep using the original path.
-- Tools refuse to write outside the project folder and the data root.
-- Only `http` and `https` URLs are recorded unless `DEMO_STUDIO_ALLOW_FILE_URLS=1`.
-- `demo_set_tts_credentials` never returns the key, including the last characters.
-- A `fill` action whose selector contains `password` is logged as `***`. The tool does not accept a password field of its own.
-- Deleting a project or a scene, and overwriting a finished file, require an explicit confirm flag.
+- Input images, videos, audio, and transcripts are copied into the project `assets/` folder before rendering.
+- All project reads/writes stay confined to the project folder and `DEMO_STUDIO_HOME`.
+- Only `http://` and `https://` URLs are allowed for `demo_record_web_clip` unless `DEMO_STUDIO_ALLOW_FILE_URLS=1`.
+- `demo_set_tts_credentials` never echoes API keys back in tool responses.
+- `fill` actions targeting `password` selectors are logged as `***`.
+- Project deletion, scene deletion, and overwriting existing renders require explicit confirmation flags (`confirm=true` / `overwrite=true`).
+- MCP `stdio` safety is enforced with `ruff` `T20` print checks on library/tool modules.
 
 ---
 
@@ -507,23 +319,28 @@ uv run python examples/build_sample_demo.py
 
 | Symptom | What to do |
 |---|---|
-| FFmpeg not found | Install FFmpeg or leave resolution to `imageio-ffmpeg`. Set `DEMO_STUDIO_FFMPEG` to the binary. |
-| Chromium missing | `uv run playwright install chromium` |
-| edge-tts failure | The public service refused the call. Retry, or set an OpenAI or ElevenLabs key and pass `tts_provider`. |
-| Windows path in a caption filter | Captions are copied to a short name in the working folder. Do not put a drive letter inside a filter graph yourself. |
-| App Control blocks a DLL | Keep `pydantic==2.13.5` and `pydantic-core==2.46.5`. Do not downgrade `mcp` to 1.x. See `DECISIONS.md`. |
-| `ffprobe` missing | Expected on this machine. Durations come from `ffmpeg -i`. |
-| HTTP mode cannot see your files | Paths are on the server. Use stdio for local files. |
+| FFmpeg not found | Install FFmpeg on `PATH`, let `imageio-ffmpeg` supply it, or set `DEMO_STUDIO_FFMPEG`. |
+| Chromium missing | Run `uv run playwright install chromium`. |
+| `edge-tts` error | Public endpoint rejected the request; retry or pass `tts_provider="openai"` / `"elevenlabs"`. |
+| App Control blocks a DLL on Windows | Keep locked pins (`pydantic==2.13.5`, `pydantic-core==2.46.5`) and `mcp>=2.3,<3`. See [DECISIONS.md](DECISIONS.md). |
+| `ffprobe` missing | Expected when not installed globally; durations are parsed from `ffmpeg -i` stderr. |
+| HTTP mode cannot access local paths | Paths are resolved on the server filesystem; use `stdio` when assets are on your local machine. |
 
 ---
 
-## 👤 Author & Contact
+## 🧪 Development & Tests
 
-**Pawan Gunjkar**
+```bash
+uv run ruff check .
+uv run python -m unittest discover -s tests -v
+```
 
-- Email: pawangunjkar@gmail.com
-- GitHub: [https://github.com/Pawangunjkar/demo-studio-mcp](https://github.com/Pawangunjkar/demo-studio-mcp)
+The test suite (**43 tests**) covers models, project store/caching, flow layout, subtitle punctuation alignment & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, and Playwright visual/layout assertions.
 
-## 📄 License
+---
 
-MIT. See [LICENSE](LICENSE).
+## 👤 Author & License
+
+**Pawan Gunjkar** — pawangunjkar@gmail.com · [GitHub](https://github.com/Pawangunjkar)
+
+MIT License — see [LICENSE](LICENSE).

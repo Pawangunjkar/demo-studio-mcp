@@ -94,4 +94,4 @@ Hosted HTTP mode reads and writes the server disk. There is no upload API in thi
 
 Suggested topics: `mcp`, `model-context-protocol`, `video`, `ffmpeg`, `playwright`, `text-to-speech`, `demo`.
 
-Do not commit `.cursor/mcp.json`, `scripts/`, or `agensi_build/`.
+Do not commit `.cursor/mcp.json` or `scripts/`.

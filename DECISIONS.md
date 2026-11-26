@@ -2,6 +2,10 @@
 
 Deviations from the build spec, and v1 → v2 translations. Newest notes are at the top of each section.
 
+## Package layout
+
+- All runtime Python modules and `templates/` live under `src/demo_studio_mcp/` using standard Hatchling package discovery (`packages = ["src/demo_studio_mcp"]`), replacing the initial flat-root `force-include` layout.
+
 ## Spacing pass
 
 - Rank gaps are computed in the page from the frame: at least 12% of the frame, wide enough for the edge-label chip, and at most 28% unless the chip is wider. The row then spreads toward 80% of the frame.

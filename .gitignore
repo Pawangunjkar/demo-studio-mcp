@@ -147,19 +147,11 @@ cython_debug/
 .idea/
 .cursor/mcp.json
 
-# Commercial Agensi Pro Skills (Proprietary - Do not commit)
-agensi_build/
-# Skill packaging scripts (Proprietary - Do not commit)
+# Local helper scripts and skill build outputs
 scripts/
-
-# Commercial Agensi Files & Distribution
-agensi_packages/
-_agensi_commercial_dist/
-_mcpize_bundles/
+agensi_build/
+.ruff_cache/
 dist/*.zip
-
-# MCPize CLI state
-.mcpize/
 
 examples/qa_frames/
 
