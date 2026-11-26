@@ -1,0 +1,9 @@
+{% if background_layer %}
+<style>
+  #bg-media, #bg-dim { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+  {% if background_image %}#bg-media { background: url("{{ background_image }}") center / cover no-repeat; }{% endif %}
+  #bg-dim { background: var(--bg); opacity: {{ background_dim }}; }
+</style>
+{% if background_image %}<div id="bg-media"></div>{% endif %}
+<div id="bg-dim"></div>
+{% endif %}

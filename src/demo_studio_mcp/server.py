@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 from typing import Annotated
 
@@ -35,7 +36,7 @@ from demo_studio_mcp.binaries import (
 )
 from demo_studio_mcp.credential_store import CredentialStore
 from demo_studio_mcp.flow_tools import register_flow_tools
-from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, THEMES
+from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, BRAND_DEFAULTS, THEMES, Settings
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
 from demo_studio_mcp.prompts_resources import register_prompts_resources
 from demo_studio_mcp.recording_tools import register_recording_tools
@@ -229,7 +230,7 @@ def demo_list_voices(
 
 
 # ============================================================
-# CATEGORY 2: Projects (4 tools)
+# CATEGORY 2: Projects (5 tools)
 # ============================================================
 
 
@@ -350,6 +351,111 @@ def demo_get_project(
         "scenes": scenes,
     }
     return fmt_ok(f"Project {project.project_id}", lines, payload)
+
+
+_HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_UNSAFE_FONT = re.compile(r"[;{}<>\\]")
+
+
+@mcp.tool(structured_output=False)
+def demo_update_project_settings(
+    project_id: Annotated[str, Field(description=_PROJECT)],
+    theme: Annotated[str | None, Field(description="saas-dark, saas-light, terminal, or minimal. Resets brand colours to that theme unless colours are also passed.")] = None,
+    primary_color: Annotated[str | None, Field(description="Hex colour for highlights, packets, and number chips, e.g. #E6007E.")] = None,
+    accent_color: Annotated[str | None, Field(description="Hex colour for badges, edges, and icons.")] = None,
+    text_color: Annotated[str | None, Field(description="Hex colour for main text.")] = None,
+    background_color: Annotated[str | None, Field(description="Hex colour for the page background.")] = None,
+    font_family: Annotated[str | None, Field(description="CSS font list, e.g. 'Segoe UI, Arial, sans-serif'.")] = None,
+    default_voice: Annotated[str | None, Field(description="Voice used when a render or preview does not name one (see demo_list_voices).")] = None,
+    fps: Annotated[int | None, Field(description="24, 30, or 60.")] = None,
+    transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
+    transition_sec: Annotated[float | None, Field(description="Transition length, 0.1 to 2 seconds.")] = None,
+    scene_padding_before_sec: Annotated[float | None, Field(description="Silence before narration starts, 0 to 5 seconds.")] = None,
+    scene_padding_after_sec: Annotated[float | None, Field(description="Hold after narration ends, 0 to 5 seconds.")] = None,
+    min_scene_duration_sec: Annotated[float | None, Field(description="Shortest scene, 0.5 to 30 seconds.")] = None,
+) -> str:
+    """
+    Change project-wide look and timing: theme, brand colours, font, default voice, fps, transition, and padding.
+
+    Only the arguments you pass change. These values are part of the render
+    cache key, so affected scenes re-render on the next demo_render_project.
+    Resolution and aspect ratio stay fixed after creation.
+
+    Example (brand colours and voice):
+        demo_update_project_settings(project_id="acme-api-3f9a1c", primary_color="#E6007E", accent_color="#00B4E6", default_voice="en-GB-SoniaNeural")
+    """
+    try:
+        project = _store.load(project_id)
+    except Exception as exc:
+        return fmt_err(str(exc), "call demo_list_projects to see valid ids")
+    data = project.settings.model_dump(mode="json")
+    changed: list[str] = []
+    if theme is not None:
+        if theme not in THEMES:
+            return fmt_err(f"unknown theme {theme}", "use saas-dark, saas-light, terminal, or minimal")
+        data["theme"] = theme
+        data["brand"] = dict(BRAND_DEFAULTS[theme])
+        changed.append("theme")
+    for key, value in (("primary", primary_color), ("accent", accent_color), ("text", text_color), ("background", background_color)):
+        if value is None:
+            continue
+        value = value.strip()
+        if not _HEX_COLOR.match(value):
+            return fmt_err(f"{key}_color must be a hex colour such as #E6007E, got {value!r}", "pass #RGB, #RRGGBB, or #RRGGBBAA")
+        data["brand"][key] = value
+        changed.append(f"{key}_color")
+    if font_family is not None:
+        if not font_family.strip() or _UNSAFE_FONT.search(font_family):
+            return fmt_err("font_family must be a plain CSS font list", "use names separated by commas, without ; { } < > or backslashes")
+        data["font_family"] = font_family.strip()
+        changed.append("font_family")
+    if default_voice is not None:
+        if not default_voice.strip():
+            return fmt_err("default_voice must not be empty", "call demo_list_voices to pick one")
+        data["default_voice"] = default_voice.strip()
+        changed.append("default_voice")
+    if fps is not None:
+        data["fps"] = fps
+        changed.append("fps")
+    if transition_type is not None:
+        if transition_type not in ("fade", "wipeleft", "slideup", "none"):
+            return fmt_err("unknown transition_type", "use fade, wipeleft, slideup, or none")
+        data["transition"]["type"] = transition_type
+        changed.append("transition_type")
+    ranges = (
+        ("transition_sec", transition_sec, 0.1, 2.0, ("transition", "duration_sec")),
+        ("scene_padding_before_sec", scene_padding_before_sec, 0.0, 5.0, ("scene_padding_before_sec",)),
+        ("scene_padding_after_sec", scene_padding_after_sec, 0.0, 5.0, ("scene_padding_after_sec",)),
+        ("min_scene_duration_sec", min_scene_duration_sec, 0.5, 30.0, ("min_scene_duration_sec",)),
+    )
+    for name, value, low, high, path in ranges:
+        if value is None:
+            continue
+        if not low <= value <= high:
+            return fmt_err(f"{name} must be between {low} and {high}", "pick a value in that range")
+        target = data
+        for part in path[:-1]:
+            target = target[part]
+        target[path[-1]] = value
+        changed.append(name)
+    if not changed:
+        return fmt_err("nothing to change", "pass at least one setting")
+    try:
+        project.settings = Settings.model_validate(data)
+        _store.save(project)
+    except Exception as exc:
+        return fmt_err(str(exc), "nothing was saved; check the values")
+    settings = project.settings
+    lines = [
+        f"changed: {', '.join(changed)}",
+        f"theme: {settings.theme}",
+        f"brand: primary={settings.brand.primary} accent={settings.brand.accent} text={settings.brand.text} background={settings.brand.background}",
+        f"font_family: {settings.font_family}",
+        f"default_voice: {settings.default_voice}",
+        f"fps: {settings.fps}",
+        f"transition: {settings.transition.type} {settings.transition.duration_sec}s",
+    ]
+    return fmt_ok("Project settings updated", lines, {"changed": changed, "settings": settings.model_dump(mode="json")})
 
 
 @mcp.tool(annotations=_DESTROY, structured_output=False)

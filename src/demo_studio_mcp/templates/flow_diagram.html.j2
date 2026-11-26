@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <style>
   :root { {{ css }} }
-  html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: var(--bg); color: var(--text); font-family: {{ font }}; }
+  html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: {{ "transparent" if transparent else "var(--bg)" }}; color: var(--text); font-family: {{ font }}; }
   svg { width: 100%; height: 100%; }
   .node use { color: var(--accent); }
   .node-card { fill: var(--card); stroke: var(--line); }
   .node-label { fill: var(--text); font-size: {{ [22, (height * 0.024)|round]|max }}px; font-weight: 650; }
-  .node-sub { fill: var(--muted); font-size: {{ [14, (height * 0.018)|round]|max }}px; }
+  .node-sub { fill: var(--muted); font-size: {{ [16, ([22, height * 0.024]|max * 0.85)|round]|max }}px; }
   .group-label { font-size: {{ [14, (height * 0.018)|round]|max }}px; font-weight: 650; }
   .edge { fill: none; stroke: var(--accent); stroke-width: 3; }
   .edge-label { fill: var(--text); font-size: {{ [14, (height * 0.017)|round]|max }}px; }
@@ -26,6 +26,7 @@
 </style>
 </head>
 <body>
+  {% include "_background.html.j2" %}
   {% include "icons.svg.j2" %}
   <svg id="surface" viewBox="0 0 {{ width }} {{ height }}">
     <g id="camera">
@@ -103,10 +104,10 @@
       }
       return {lines: lines, width: width, size: size};
     }
-    function fitSub(el) {
+    function fitSub(el, typeScale) {
       const maxW = DATA.width * 0.3;
-      const floor = DATA.height * 0.019;
-      let size = Math.max(14, Math.round(DATA.height * 0.018));
+      const floor = DATA.height * 0.017 * (typeScale || 1);
+      let size = Math.max(16, Math.round(Math.max(22, DATA.height * 0.024) * 0.85)) * (typeScale || 1);
       el.style.fontSize = size + "px";
       let width = el.getComputedTextLength();
       while (width > maxW && size > floor + 0.5) {
@@ -114,7 +115,7 @@
         el.style.fontSize = size + "px";
         width = el.getComputedTextLength();
       }
-      return width;
+      return {width: width, size: size};
     }
     function chipSpan(edge) {
       const text = document.getElementById("label-" + edge.id);
@@ -230,7 +231,7 @@
       label.style.fontSize = node.labelSize + "px";
       label.textContent = "";
       const lineH = node.labelSize * 1.25;
-      const subBlock = sub ? Math.max(14, DATA.height * 0.018) + 6 : 0;
+      const subBlock = sub ? (node.subSize || DATA.height * 0.021) * 1.2 + 6 : 0;
       const block = node.lines.length * lineH + subBlock;
       const start = node.y - block / 2 + lineH * 0.8;
       node.lines.forEach((line, index) => {
@@ -241,8 +242,9 @@
         label.appendChild(span);
       });
       if (sub) {
+        if (node.subSize) sub.style.fontSize = node.subSize + "px";
         sub.setAttribute("x", textX);
-        sub.setAttribute("y", start + node.lines.length * lineH + 2);
+        sub.setAttribute("y", start + (node.lines.length - 1) * lineH + 6 + (node.subSize || DATA.height * 0.021));
       }
     }
     function border(box, towardX, towardY) {
@@ -391,9 +393,10 @@
         const fitted = fitLabel(label, raw, typeScale);
         node.lines = fitted.lines;
         node.labelSize = fitted.size;
-        const subW = sub ? fitSub(sub) : 0;
-        node.w = Math.max(220 * scale, 76 + Math.max(fitted.width, subW));
-        const subBlock = sub ? Math.max(14, DATA.height * 0.018) + 6 : 0;
+        const subFit = sub ? fitSub(sub, typeScale) : {width: 0, size: 0};
+        node.subSize = sub ? subFit.size : 0;
+        node.w = Math.max(220 * scale, 76 + Math.max(fitted.width, subFit.width));
+        const subBlock = sub ? subFit.size * 1.2 + 6 : 0;
         const block = fitted.lines.length * fitted.size * 1.25 + subBlock;
         node.h = Math.max(96 * scale, block + 48 * scale);
       });
@@ -421,11 +424,16 @@
       DATA.typeScale = 1;
       measureNodes();
       placeAll();
-      const zoom = DATA.fit.zoom || 1;
-      const smallest = Math.min.apply(null, DATA.nodes.map((node) => node.labelSize * zoom));
       const minScreen = DATA.height * 0.022;
-      if (smallest + 0.4 < minScreen) {
-        DATA.typeScale = Math.min(1.8, minScreen / Math.max(smallest, 1));
+      const minSubScreen = DATA.height * 0.02;
+      for (let pass = 0; pass < 5 && DATA.typeScale < 1.8; pass += 1) {
+        const zoom = (DATA.fit.zoom || 1) * 0.98;
+        const smallest = Math.min.apply(null, DATA.nodes.map((node) => node.labelSize * zoom));
+        const subs = DATA.nodes.filter((node) => node.subSize).map((node) => node.subSize * zoom);
+        const smallestSub = subs.length ? Math.min.apply(null, subs) : Infinity;
+        const need = Math.max(minScreen / Math.max(smallest, 1), minSubScreen / Math.max(smallestSub, 1));
+        if (need <= 1.01) break;
+        DATA.typeScale = Math.min(1.8, DATA.typeScale * need * 1.01);
         measureNodes();
         placeAll();
       }
@@ -462,7 +470,7 @@
       return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
     }
     function cameraPose(t) {
-      if (DATA.cameraMode === "static") return {tx: 0, ty: 0, zoom: 1};
+      if (DATA.cameraMode === "static") return DATA.fit;
       const fit = DATA.fit;
       const hold = Math.max(0.8, DATA.steps.length ? DATA.steps[0].t : 0);
       const outro = Math.max(hold + 0.05, DATA.duration - 1.2);

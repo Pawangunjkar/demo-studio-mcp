@@ -83,6 +83,7 @@ class StdioTests(unittest.TestCase):
             "demo_create_project",
             "demo_list_projects",
             "demo_get_project",
+            "demo_update_project_settings",
             "demo_delete_project",
             "demo_add_title_scene",
             "demo_add_screenshot_scene",

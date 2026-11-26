@@ -275,6 +275,7 @@ def scene_asset_paths(project: Project, scene: Scene) -> list[Path]:
         getattr(scene, "image_path", None),
         getattr(scene, "video_path", None),
         getattr(scene, "recording_path", None),
+        getattr(scene, "background_path", None),
         scene.audio_path,
         scene.transcript_path,
     ]
@@ -311,6 +312,11 @@ def content_hash(
         "voice": voice,
         "tts_provider": tts_provider,
         "renderer_version": RENDERER_VERSION,
+        "timing": [
+            settings.scene_padding_before_sec,
+            settings.scene_padding_after_sec,
+            settings.min_scene_duration_sec,
+        ],
     }
     if scene.type == "flow":
         blob["show_step_captions"] = show_step_captions

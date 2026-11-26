@@ -33,6 +33,7 @@ from demo_studio_mcp.models import (
     TitleScene,
     VideoClipScene,
     WebRecordingScene,
+    display_badge,
     theme_css,
 )
 from demo_studio_mcp.screenshot_animator import render_screenshot_html
@@ -203,7 +204,7 @@ def _header(slide: _SlideSpec, pal: dict[str, str], badge: str, title: str, subt
     sid = 2
     if badge:
         slide.shapes_xml.append(
-            _text_xml(sid, _px(110), _px(60), _px(1700), _px(46), [(badge.upper(), 12, pal["accent"], True)])
+            _text_xml(sid, _px(110), _px(60), _px(1700), _px(46), [(badge, 12, pal["accent"], True)])
         )
         sid += 1
     slide.shapes_xml.append(
@@ -222,7 +223,7 @@ def _header(slide: _SlideSpec, pal: dict[str, str], badge: str, title: str, subt
 def _build_title_slide(project: Project, scene: TitleScene) -> _SlideSpec:
     pal = _theme_palette(project, scene)
     slide = _SlideSpec(bg_hex=pal["bg"], notes=scene.narration_script or "")
-    badge = (scene.badge_text or scene.style or "DEMO").upper()
+    badge = display_badge(scene.badge_text or scene.style or "DEMO", scene.badge_case)
     slide.shapes_xml.append(
         _text_xml(2, _px(200), _px(300), _px(1520), _px(54), [(badge, 14, pal["accent"], True)], align="ctr", anchor="ctr")
     )
@@ -274,7 +275,7 @@ def _build_agenda_slide(project: Project) -> _SlideSpec:
 def _build_summary_slide(project: Project, scene: SummaryScene) -> _SlideSpec:
     pal = _theme_palette(project, scene)
     slide = _SlideSpec(bg_hex=pal["bg"], notes=scene.narration_script or "")
-    sid = _header(slide, pal, scene.badge_text or "SUMMARY", scene.title, scene.subtitle or "")
+    sid = _header(slide, pal, display_badge(scene.badge_text or "SUMMARY", scene.badge_case), scene.title, scene.subtitle or "")
     top_px = 270 if scene.subtitle else 230
     items = scene.bullets[:8]
     if scene.layout == "cards" and len(items) > 1:

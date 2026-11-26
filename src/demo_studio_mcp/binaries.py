@@ -214,5 +214,42 @@ def probe_duration(path: Path, ffmpeg: str | None = None, ffprobe: str | None = 
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
+_VIDEO_SIZE = re.compile(r"Stream #\S+.*?: Video: .*?\b(\d{2,5})x(\d{2,5})\b")
+_AUDIO_STREAM = re.compile(r"Stream #\S+.*?: Audio: ")
+_MEDIA_CACHE: dict[tuple[str, int, int], dict] = {}
+
+
+def probe_media(path: Path, ffmpeg: str | None = None) -> dict:
+    """Return duration, width, height, and has_audio for a media file. Results are cached per file version."""
+    path = Path(path)
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+    if key in _MEDIA_CACHE:
+        return _MEDIA_CACHE[key]
+    ffmpeg = ffmpeg or resolve_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg was not found, so the media cannot be inspected")
+    completed = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    stderr = completed.stderr or ""
+    info: dict = {"duration": None, "width": None, "height": None, "has_audio": bool(_AUDIO_STREAM.search(stderr))}
+    match = _DURATION.search(stderr)
+    if match:
+        hours, minutes, seconds = match.groups()
+        info["duration"] = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    size = _VIDEO_SIZE.search(stderr)
+    if size:
+        info["width"], info["height"] = int(size.group(1)), int(size.group(2))
+    _MEDIA_CACHE[key] = info
+    return info
+
+
 def ffmpeg_timeout(duration_sec: float) -> float:
     return max(30.0, duration_sec * 4 + 60)

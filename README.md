@@ -18,7 +18,7 @@
 - [Installation & Setup](#-installation--setup)
 - [Configuring Your AI Client](#-configuring-your-ai-client)
 - [Environment Variables](#-environment-variables)
-- [Complete Tool Reference (23 tools)](#-complete-tool-reference-23-tools)
+- [Complete Tool Reference (24 tools)](#-complete-tool-reference-24-tools)
 - [MCP Prompts & Resources](#-mcp-prompts--resources)
 - [Example Workflow](#-example-workflow)
 - [Security Best Practices](#-security-best-practices)
@@ -61,7 +61,7 @@ AI Client (Cursor, Claude, Antigravity, VS Code, Windsurf)
         │
         │  MCP (stdio by default, or streamable-http / sse)
         ▼
-demo_studio_mcp.server (MCPServer — 23 tools, 3 prompts, 3 resources, /health)
+demo_studio_mcp.server (MCPServer — 24 tools, 3 prompts, 3 resources, /health)
         ├── ProjectStore (project_store.py, models.py)
         │     ├── Stores storyboard in <project>/project.json (atomic writes)
         │     ├── Copies external media into <project>/assets/
@@ -226,6 +226,7 @@ All settings are optional — see [`.env.example`](.env.example).
 | `DEMO_STUDIO_FFPROBE` | `ffprobe` on `PATH` | Custom `ffprobe` path (falls back to `ffmpeg -i`). |
 | `DEMO_STUDIO_BROWSER_CHANNEL` | `auto` | `auto` (Playwright Chromium, then Chrome/Edge fallback), `chromium`, `chrome`, or `msedge`. Set `chrome`/`msedge` if Chromium downloads are blocked. |
 | `DEMO_STUDIO_RENDER_WORKERS` | `1` | Maximum concurrent renders per server process, for both async jobs and `async_mode=false` renders. |
+| `DEMO_STUDIO_SCENE_WORKERS` | CPU cores ÷ 4 (1–3) | Scenes rendered in parallel inside one render (1–8). Lower it on small machines. |
 | `DEMO_STUDIO_ALLOW_FILE_URLS` | unset | Set to `1` to allow `file://` URLs in `demo_record_web_clip`. |
 | `OPENAI_API_KEY` | unset | Optional OpenAI TTS key. |
 | `ELEVENLABS_API_KEY` | unset | Optional ElevenLabs TTS key. |
@@ -234,7 +235,7 @@ All settings are optional — see [`.env.example`](.env.example).
 
 ---
 
-## 🧰 Complete Tool Reference (23 tools)
+## 🧰 Complete Tool Reference (24 tools)
 
 All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
@@ -246,21 +247,24 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 | `demo_set_tts_credentials` | `provider`, `api_key`, `save_to_cache` | Configures `openai` or `elevenlabs` key in memory (and optionally `credentials.json`). Never echoes keys. |
 | `demo_list_voices` | `provider`, `language` | Lists available voices for `edge`, `openai`, or `elevenlabs`. |
 
-### Category 2: Projects (4)
+### Category 2: Projects (5)
 
 | Tool | Parameters | Description |
 |---|---|---|
 | `demo_create_project` | `name`, `output_dir?`, `theme`, `aspect_ratio`, `resolution?`, `fps` | Creates a project (`saas-dark`, `saas-light`, `terminal`, `minimal`; `16:9`, `9:16`, `1:1`; `24`/`30`/`60` fps). |
 | `demo_list_projects` | *(none)* | Lists project IDs, names, scene counts, and timestamps. |
 | `demo_get_project` | `project_id` | Returns settings, scene cache status table, and full project JSON. |
+| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?` | Changes brand colours (hex), font, default voice, fps, transition, and padding. A theme change resets the palette unless colours are passed too. Affected scenes re-render. |
 | `demo_delete_project` | `project_id`, `confirm` | Dry-run preview unless `confirm=true`. |
 
 ### Category 3: Title, Summary & Screenshot Scenes (3)
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `demo_add_title_scene` | `project_id`, `title`, `subtitle?`, `narration_script?`, `badge_text?`, `style`, `duration_sec?` | Appends an `intro`, `section`, or `outro` title card. |
-| `demo_add_summary_slide` | `project_id`, `title`, `bullets`, `subtitle?`, `badge_text?`, `layout`, `narration_script?`, `duration_sec?` | Appends an animated `list` or `cards` bullet slide (1–8 items) for both video renders and `.pptx` decks. |
+| `demo_add_title_scene` | `project_id`, `title`, `subtitle?`, `narration_script?`, `badge_text?`, `style`, `duration_sec?`, `badge_case?`, `background_path?`, `background_dim?` | Appends an `intro`, `section`, or `outro` title card, optionally over a dimmed background image or looping video. |
+| `demo_add_summary_slide` | `project_id`, `title`, `bullets`, `subtitle?`, `badge_text?`, `layout`, `narration_script?`, `duration_sec?`, `badge_case?`, `background_path?`, `background_dim?` | Appends an animated `list` or `cards` bullet slide (1–8 items) for both video renders and `.pptx` decks. |
+
+`badge_case` is `auto` (default: uppercases plain words but keeps deliberate mixed case such as `aOS` or `iPhone`), `upper`, or `as_typed`.
 | `demo_add_screenshot_scene` | `project_id`, `image_path`, `narration_script?`, `zoom_target?`, `highlights?`, `callouts?`, `window_frame`, `ken_burns` | Copies image into `assets/` and adds browser/macOS chrome, spotlights, callouts, and Ken Burns motion. |
 
 ### Category 4: Flow Diagrams (2)
@@ -268,23 +272,30 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 | Tool | Parameters | Description |
 |---|---|---|
 | `demo_validate_flow_spec` | `flow_spec` | Validates FlowSpec JSON without saving; returns errors, warnings, and layout summary. |
-| `demo_add_flow_diagram_scene` | `project_id`, `title`, `flow_spec`, `narration_script?`, `theme?` | Adds an animated flow diagram scene (`steps` can align to `{"sentence": n}` or `{"time_sec": t}`). |
+| `demo_add_flow_diagram_scene` | `project_id`, `title`, `flow_spec`, `narration_script?`, `theme?`, `background_path?`, `background_dim?` | Adds an animated flow diagram scene (`steps` can align to `{"sentence": n}` or `{"time_sec": t}`). |
 
-Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud`, `user`, `lock`, `cache`, `function`, `generic`. Unknown icons fall back to `generic` with a warning; `> 8` nodes warns; `> 12` nodes errors. `camera_mode` supports `"guided"` (default: overview → step focus → overview) or `"static"`.
+Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud`, `user`, `lock`, `cache`, `function`, `generic`. Unknown icons fall back to `generic` with a warning; `> 8` nodes warns; `> 12` nodes errors. `camera_mode` supports `"guided"` (default: overview → step focus → overview) or `"static"` (the whole diagram stays framed for the full scene). Node labels and subtitles are scaled up when needed so they stay readable on screen (subtitles at least 2% of the frame height).
 
 ### Category 5: Web Recording, Video Clips & Audio (3)
 
 | Tool | Parameters | Description |
 |---|---|---|
 | `demo_record_web_clip` | `project_id`, `url`, `actions`, `viewport?`, `narration_script?` | Records Playwright actions (`goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for`) with a visible cursor; `password` selectors are redacted in logs. |
-| `demo_add_video_clip_scene` | `project_id`, `video_path`, `start_sec?`, `end_sec?`, `speed`, `narration_script?`, `mute_original_audio`, `zoom_regions?` | Imports `.mp4`/`.mov`/`.webm`/`.mkv`, trims, adjusts speed (`0.25`–`4`), and applies zoom regions. |
+| `demo_add_video_clip_scene` | `project_id`, `video_path`, `start_sec?`, `end_sec?`, `speed`, `narration_script?`, `mute_original_audio`, `zoom_regions?`, `speed_mode?`, `insert_at?`, `transcript_path?` | Imports `.mp4`/`.mov`/`.webm`/`.mkv`, trims, retimes, and zooms. The scene lasts as long as the clip at its speed (or the narration, if longer). |
+
+Video clip details:
+
+- **Length:** clip length ÷ speed, or the narration length if that is longer; a short clip holds its last frame. `speed_mode="fit"` retimes the clip (0.25×–4×) to last exactly as long as its narration, so no speed maths is needed.
+- **Audio:** `mute_original_audio=false` keeps the clip's own sound for the whole scene; narration, when present, plays over it with the original ducked underneath.
+- **Zoom regions:** `[{start_sec, end_sec, x, y, w, h}]`, timed in seconds of the trimmed clip (before speed) in source pixels. Any rectangle works: it is grown to the output aspect ratio around its centre and kept inside the picture. Regions must not overlap.
+- **Prepend/append around a finished video:** add it with `mute_original_audio=false`, no `narration_script`, and `transcript_path` set to its SRT so subtitles match; `insert_at=0` puts it first.
 | `demo_import_audio_or_transcript` | `project_id`, `scene_id?`, `audio_path?`, `transcript_path?` | Imports custom audio and/or SRT/VTT timings (preserving exact imported cue times). |
 
 ### Category 6: Storyboard Editing (3)
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `demo_update_scene` | `project_id`, `scene_id`, `title?`, `subtitle?`, `narration_script?`, `duration_sec?` | Updates scene title, subtitle, narration (resetting cached timings), or duration. |
+| `demo_update_scene` | `project_id`, `scene_id`, `title?`, `subtitle?`, `narration_script?`, `duration_sec?`, `patch?` | Edits any scene field. `patch` is a JSON object deep-merged into the scene (lists replace, `null` clears), e.g. `{"flow_spec": {"camera_mode": "static"}}`. Validated before saving; narration changes reset cached audio. |
 | `demo_reorder_scenes` | `project_id`, `ordered_scene_ids` | Reorders every scene ID in the storyboard. |
 | `demo_delete_scene` | `project_id`, `scene_id`, `confirm` | Dry-run description unless `confirm=true`. |
 
@@ -292,7 +303,7 @@ Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?` | Renders one PNG frame (`title`, `summary`, `flow`, or `screenshot`) at `timestamp_sec`. |
+| `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?`, `synthesize_narration?` | Renders one PNG frame of any scene type at `timestamp_sec`; video clips and web recordings go through the same trim/zoom/speed filter as the render. By default narration is synthesized once (and reused by the render) so timing matches the final video. |
 | `demo_render_project` | `project_id`, `voice?`, `tts_provider`, `bg_music_path?`, `burn_subtitles`, `caption_style`, `transition_type`, `async_mode`, `write_vtt?`, `overwrite` | Renders storyboard (default: `burn_subtitles=false`, `transition_type="fade"`, `async_mode=true`). |
 | `demo_get_render_status` | `job_id` | Returns state, stage, progress percent, output paths, and `log_path`. A job waiting behind another render shows `stage: waiting_for_slot`, its `queue_position`, and which render it is `waiting_behind`. |
 | `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
@@ -363,7 +374,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**60 tests**) covers models, project store/caching, render job queueing and restart recovery, flow layout, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
+The test suite (**84 tests**) covers models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
 
 ---
 

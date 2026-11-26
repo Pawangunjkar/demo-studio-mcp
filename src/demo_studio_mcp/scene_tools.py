@@ -9,17 +9,85 @@ Adding a scene always creates a new id. Deletes and reorders update project.json
 from __future__ import annotations
 
 import json
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Any
 
 from mcp_types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, SummaryScene, TitleScene
+from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS
+from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, SummaryScene, TitleScene, parse_scene
 from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
 _DESTROY = ToolAnnotations(destructive_hint=True)
+_BADGE_CASE = "auto keeps deliberate mixed case such as aOS and uppercases the rest; upper; or as_typed."
+_BACKGROUND = "Optional image (PNG, JPG, WebP) or video (MP4, MOV, WebM, MKV) behind the scene. It is copied into the project."
+_DIM = "How strongly the theme background colour covers the background media, 0 to 0.95."
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+PATCH_LOCKED = {
+    "scene_id", "type", "status", "content_hash", "clip_path", "word_timings", "duration_sec",
+    "error", "narration_source", "audio_path", "transcript_path", "recording_path",
+}
+ASSET_FIELDS = {"image_path", "video_path", "background_path"}
+
+
+def background_asset(store: ProjectStore, project, path: str | None) -> str | None:
+    """Copy a background image or video into the project and return its relative path."""
+    if not path:
+        return None
+    suffix = Path(path).suffix.lower()
+    if suffix not in IMAGE_EXTS | VIDEO_EXTS:
+        raise ValueError(f"unsupported background type {suffix or '(none)'}; use an image or MP4/MOV/WebM/MKV video")
+    return store.copy_asset(path, project)
+
+
+def _deep_merge(base: dict, patch: dict) -> dict:
+    merged = dict(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def apply_scene_patch(store: ProjectStore, project, scene, patch: dict[str, Any]):
+    """Return a new, validated scene with patch deep-merged in. Lists are replaced, null clears a field."""
+    if not isinstance(patch, dict):
+        raise ValueError("patch must be a JSON object")
+    locked = sorted(set(patch) & PATCH_LOCKED)
+    if locked:
+        raise ValueError(f"these fields are managed by Demo Studio and cannot be patched: {', '.join(locked)}")
+    unknown = sorted(set(patch) - set(type(scene).model_fields))
+    if unknown:
+        allowed = sorted(set(type(scene).model_fields) - PATCH_LOCKED)
+        raise ValueError(f"unknown field(s) for a {scene.type} scene: {', '.join(unknown)}. Allowed: {', '.join(allowed)}")
+    patch = dict(patch)
+    for key in ASSET_FIELDS & set(patch):
+        if not patch[key]:
+            continue
+        patch[key] = background_asset(store, project, patch[key]) if key == "background_path" else store.copy_asset(patch[key], project)
+    if "narration_script" in patch:
+        patch["narration_script"] = (patch["narration_script"] or "").strip() or None
+    merged = _deep_merge(scene.model_dump(mode="json", by_alias=True), patch)
+    if "flow_spec" in patch:
+        from demo_studio_mcp.flow_tools import validate_flow_payload
+
+        _spec, errors, _warnings = validate_flow_payload(json.dumps(merged["flow_spec"]))
+        if errors:
+            raise ValueError("flow_spec is invalid: " + "; ".join(errors[:5]))
+    updated = parse_scene(merged)
+    if updated.narration_script != scene.narration_script:
+        if updated.narration_source != "imported":
+            updated.narration_source = "tts" if updated.narration_script else "none"
+        updated.audio_path = None if updated.narration_source != "imported" else updated.audio_path
+        updated.word_timings = []
+    updated.status = "pending"
+    updated.error = None
+    return updated
 
 
 def register_scene_tools(mcp, store: ProjectStore) -> None:
@@ -38,11 +106,15 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         badge_text: Annotated[str | None, Field(description="Small label above the title.")] = None,
         style: Annotated[str, Field(description="intro, section, or outro.")] = "intro",
         duration_sec: Annotated[float | None, Field(description="Used only when there is no narration.")] = None,
+        badge_case: Annotated[str, Field(description=_BADGE_CASE)] = "auto",
+        background_path: Annotated[str | None, Field(description=_BACKGROUND)] = None,
+        background_dim: Annotated[float, Field(description=_DIM)] = 0.55,
     ) -> str:
         """
         Append a title, section, or outro card.
 
         The scene is pending until a render. Narration is synthesized at render time.
+        A background image or video can sit behind the card, dimmed toward the theme colour.
 
         Example:
             demo_add_title_scene(project_id="acme-api-3f9a1c", title="Order Service Walkthrough", style="intro")
@@ -56,15 +128,18 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 title=title,
                 subtitle=subtitle,
                 badge_text=badge_text,
+                badge_case=badge_case,  # type: ignore[arg-type]
                 style=style,  # type: ignore[arg-type]
                 narration_script=narration_script,
                 narration_source="tts" if narration_script else "none",
                 requested_duration_sec=duration_sec,
+                background_path=background_asset(store, project, background_path),
+                background_dim=background_dim,
             )
             project.scenes.append(scene)
             store.save(project)
         except Exception as exc:
-            return fmt_err(str(exc), "check project_id and try again")
+            return fmt_err(str(exc), "check project_id, badge_case, and background_path")
         return fmt_ok("Title scene added", [f"scene_id: {scene.scene_id}", f"style: {style}"], {"scene_id": scene.scene_id})
 
     @mcp.tool(structured_output=False)
@@ -123,6 +198,9 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         layout: Annotated[str, Field(description="list or cards.")] = "list",
         narration_script: Annotated[str | None, Field(description="Optional spoken script.")] = None,
         duration_sec: Annotated[float | None, Field(description="Used only when there is no narration.")] = None,
+        badge_case: Annotated[str, Field(description=_BADGE_CASE)] = "auto",
+        background_path: Annotated[str | None, Field(description=_BACKGROUND)] = None,
+        background_dim: Annotated[float, Field(description=_DIM)] = 0.55,
     ) -> str:
         """
         Append a structured summary/bullet slide for both video renders and PowerPoint decks.
@@ -140,16 +218,19 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 title=title,
                 subtitle=subtitle,
                 badge_text=badge_text,
+                badge_case=badge_case,  # type: ignore[arg-type]
                 bullets=items,
                 layout=layout,  # type: ignore[arg-type]
                 narration_script=narration_script,
                 narration_source="tts" if narration_script else "none",
                 requested_duration_sec=duration_sec,
+                background_path=background_asset(store, project, background_path),
+                background_dim=background_dim,
             )
             project.scenes.append(scene)
             store.save(project)
         except Exception as exc:
-            return fmt_err(str(exc), "pass bullets as a JSON array of 1 to 8 strings")
+            return fmt_err(str(exc), "pass bullets as a JSON array of 1 to 8 strings and check badge_case and background_path")
         return fmt_ok(
             "Summary slide added",
             [f"scene_id: {scene.scene_id}", f"bullets: {len(items)}", f"layout: {layout}"],
@@ -164,34 +245,61 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         subtitle: Annotated[str | None, Field(description="Optional new subtitle (title/summary scenes).")] = None,
         narration_script: Annotated[str | None, Field(description="Optional updated narration script.")] = None,
         duration_sec: Annotated[float | None, Field(description="Optional requested duration (used when un-narrated).")] = None,
+        patch: Annotated[
+            str | None,
+            Field(description="JSON object of scene fields to change, deep-merged (lists replace, null clears)."),
+        ] = None,
     ) -> str:
         """
-        Update title, subtitle, narration script, or duration on an existing scene.
+        Edit any field of an existing scene without re-creating it.
 
-        Resets cached narration timings if narration_script changes so the next
-        render re-synthesizes and re-times the scene cleanly.
+        title, subtitle, narration_script, and duration_sec are shortcuts. patch
+        changes anything else: nested objects merge, lists are replaced, and null
+        clears an optional field. File fields (image_path, video_path,
+        background_path) are copied into the project. The result is validated
+        before saving, so a bad patch changes nothing. Changing the narration
+        clears its cached audio so the next render re-times the scene.
+
+        Examples:
+            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_flow", patch='{"flow_spec": {"camera_mode": "static"}}')
+            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_title", patch='{"badge_text": "aOS", "background_path": "C:/media/loop.mp4"}')
+            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_clip", patch='{"speed_mode": "fit", "zoom_regions": [{"start_sec": 2, "end_sec": 6, "x": 0, "y": 0, "w": 960, "h": 540}]}')
         """
         try:
+            changes = json.loads(patch) if patch else {}
+        except json.JSONDecodeError as exc:
+            return fmt_err(f"patch is not valid JSON ({exc})", "pass a JSON object such as {\"title\": \"New title\"}")
+        if not isinstance(changes, dict):
+            return fmt_err("patch must be a JSON object", "wrap the fields in {...}")
+        try:
             project = store.load(project_id)
-            scene = next((item for item in project.scenes if item.scene_id == scene_id), None)
-            if scene is None:
+            index = next((pos for pos, item in enumerate(project.scenes) if item.scene_id == scene_id), None)
+            if index is None:
                 return fmt_err(f"scene not found: {scene_id}", "call demo_get_project to list scene ids")
+            scene = project.scenes[index]
+            fields = type(scene).model_fields
             if title is not None:
-                scene.title = title
-            if subtitle is not None and hasattr(scene, "subtitle"):
-                scene.subtitle = subtitle
-            if narration_script is not None and narration_script != scene.narration_script:
-                scene.narration_script = narration_script or None
-                scene.narration_source = "tts" if scene.narration_script else "none"
-                scene.audio_path = None
-                scene.word_timings = []
-            if duration_sec is not None and hasattr(scene, "requested_duration_sec"):
-                scene.requested_duration_sec = duration_sec
-            scene.status = "pending"
+                changes["title"] = title
+            if subtitle is not None and "subtitle" in fields:
+                changes["subtitle"] = subtitle
+            if narration_script is not None:
+                changes["narration_script"] = narration_script
+            if duration_sec is not None and "requested_duration_sec" in fields:
+                changes["requested_duration_sec"] = duration_sec
+            if not changes:
+                return fmt_err("nothing to change", "pass title, subtitle, narration_script, duration_sec, or patch")
+            updated = apply_scene_patch(store, project, scene, changes)
+            project.scenes[index] = updated
             store.save(project)
+        except (ValueError, ValidationError) as exc:
+            return fmt_err(str(exc), "fix the named field; nothing was saved")
         except Exception as exc:
             return fmt_err(str(exc), "check project_id and scene_id")
-        return fmt_ok("Scene updated", [f"scene_id: {scene_id}", f"title: {scene.title}"], {"scene_id": scene_id})
+        return fmt_ok(
+            "Scene updated",
+            [f"scene_id: {scene_id}", f"title: {updated.title}", f"changed: {', '.join(sorted(changes))}"],
+            {"scene_id": scene_id, "changed": sorted(changes)},
+        )
 
     # ============================================================
     # CATEGORY 6: Storyboard Editing (2 tools)

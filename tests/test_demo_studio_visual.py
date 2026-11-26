@@ -411,20 +411,56 @@ class VisualTests(unittest.TestCase):
             gap = right["x"] - (left["x"] + left["w"])
             self.assertGreaterEqual(gap / width, 0.12, f"{left['id']} to {right['id']} gap {gap:.1f}")
 
-    def test_static_camera_stays_identity(self):
+    def test_static_camera_holds_the_fitted_overview(self):
         spec = json.loads(json.dumps(FLOW))
         spec["camera_mode"] = "static"
+        for node in spec["nodes"]:
+            node["label"] = node["label"] + " With A Longer Name"
         page = self._open_flow(spec, 4.0)
         try:
             transforms = []
+            boxes = []
             for timestamp in (0.2, 1.5, 3.2):
                 page.evaluate("(t) => window.seekTo(t)", timestamp)
                 page.wait_for_function("() => window.__ready === true")
                 transforms.append(page.evaluate("() => document.getElementById('camera').getAttribute('transform')"))
+                boxes = page.evaluate(
+                    """() => DATA.nodes.map((node) => {
+                      const box = document.querySelector("#node-" + node.id + " .node-card").getBoundingClientRect();
+                      return {id: node.id, x: box.x, y: box.y, w: box.width, h: box.height};
+                    })"""
+                )
         finally:
             self._close_flow(page)
-        for transform in transforms:
-            self.assertEqual(transform, "translate(0 0) scale(1)")
+        self.assertEqual(len(set(transforms)), 1, transforms)
+        for box in boxes:
+            self.assertGreaterEqual(box["x"], -1, box)
+            self.assertGreaterEqual(box["y"], -1, box)
+            self.assertLessEqual(box["x"] + box["w"], 1281, box)
+            self.assertLessEqual(box["y"] + box["h"], 721, box)
+
+    def test_node_subtitles_have_a_readable_screen_size(self):
+        spec = json.loads(json.dumps(FLOW))
+        for node in spec["nodes"]:
+            node["subtitle"] = "Adopted"
+        page = self._open_flow(spec, 4.0)
+        try:
+            page.evaluate("(t) => window.seekTo(t)", 0.1)
+            page.wait_for_function("() => window.__ready === true")
+            sizes = page.evaluate(
+                """() => DATA.nodes.map((node) => {
+                  const sub = document.querySelector("#node-" + node.id + " .node-sub");
+                  const card = document.querySelector("#node-" + node.id + " .node-card").getBoundingClientRect();
+                  const screen = parseFloat(getComputedStyle(sub).fontSize) * sub.getScreenCTM().a;
+                  const box = sub.getBoundingClientRect();
+                  return {id: node.id, screen: screen, subBottom: box.bottom, cardBottom: card.bottom};
+                })"""
+            )
+        finally:
+            self._close_flow(page)
+        for item in sizes:
+            self.assertGreaterEqual(item["screen"], 720 * 0.02 - 0.3, item)
+            self.assertLessEqual(item["subBottom"], item["cardBottom"] + 1, item)
 
     def _open_flow(self, spec: dict, duration: float, narration_script: str | None = None):
         from playwright.sync_api import sync_playwright

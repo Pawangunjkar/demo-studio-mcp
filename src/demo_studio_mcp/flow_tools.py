@@ -132,11 +132,17 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
         flow_spec: Annotated[str, Field(description="FlowSpec JSON object.")],
         narration_script: Annotated[str | None, Field(description="Spoken script. Align steps to sentence indexes.")] = None,
         theme: Annotated[str | None, Field(description="Optional theme override for this scene.")] = None,
+        background_path: Annotated[
+            str | None,
+            Field(description="Optional image or video behind the diagram. It is copied into the project."),
+        ] = None,
+        background_dim: Annotated[float, Field(description="Theme-colour cover over the background, 0 to 0.95.")] = 0.55,
     ) -> str:
         """
         Append a flow diagram scene.
 
         The spec is validated first. Nothing is added when validation fails.
+        camera_mode "static" keeps the whole diagram framed for the full scene.
 
         Example:
             demo_add_flow_diagram_scene(project_id="acme-api-3f9a1c", title="Checkout", flow_spec="{...}")
@@ -147,6 +153,8 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
         if theme and theme not in ("saas-dark", "saas-light", "terminal", "minimal"):
             return fmt_err(f"unknown theme {theme}", "use saas-dark, saas-light, terminal, or minimal")
         try:
+            from demo_studio_mcp.scene_tools import background_asset
+
             project = store.load(project_id)
             scene = FlowScene(
                 scene_id=store.new_scene_id(),
@@ -155,6 +163,8 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
                 narration_script=narration_script,
                 narration_source="tts" if narration_script else "none",
                 theme_override=theme,
+                background_path=background_asset(store, project, background_path),
+                background_dim=background_dim,
             )
             project.scenes.append(scene)
             store.save(project)

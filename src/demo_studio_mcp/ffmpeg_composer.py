@@ -93,6 +93,40 @@ def atempo_chain(speed: float) -> str:
     return ",".join(parts)
 
 
+def _even(value: float) -> int:
+    return max(2, int(value) // 2 * 2)
+
+
+def zoom_crop_box(
+    region: dict, width: int, height: int, source_size: tuple[int, int] | None
+) -> tuple[str, str, str, str]:
+    """Grow the region to the output aspect ratio around its centre and keep it inside the frame.
+
+    Returns crop w, h, x, y. Without a known source size the clamp is left to ffmpeg expressions.
+    """
+    ratio = width / height
+    w, h = float(region["w"]), float(region["h"])
+    if w / h < ratio:
+        w = h * ratio
+    else:
+        h = w / ratio
+    cx = float(region["x"]) + float(region["w"]) / 2
+    cy = float(region["y"]) + float(region["h"]) / 2
+    if source_size:
+        src_w, src_h = source_size
+        if w > src_w:
+            w, h = src_w, src_w / ratio
+        if h > src_h:
+            w, h = src_h * ratio, src_h
+        w, h = _even(w), _even(h)
+        x = min(max(0, cx - w / 2), src_w - w)
+        y = min(max(0, cy - h / 2), src_h - h)
+        return str(w), str(h), str(int(x)), str(int(y))
+    w, h = _even(w), _even(h)
+    x, y = int(max(0, cx - w / 2)), int(max(0, cy - h / 2))
+    return f"'min({w},iw)'", f"'min({h},ih)'", f"'min({x},iw-ow)'", f"'min({y},ih-oh)'"
+
+
 def build_video_clip_filter(
     width: int,
     height: int,
@@ -103,33 +137,76 @@ def build_video_clip_filter(
     mute: bool,
     zoom_regions: list[dict],
     min_duration: float | None = None,
+    source_size: tuple[int, int] | None = None,
 ) -> str:
-    filters = [f"trim=start={start_sec}:end={end_sec if end_sec is not None else 86400}", "setpts=PTS-STARTPTS"]
-    for region in zoom_regions:
-        filters.append(
-            "crop={w}:{h}:{x}:{y}:enable='between(t,{start},{end})',scale={width}:{height}:enable='between(t,{start},{end})'".format(
-                w=int(region["w"]),
-                h=int(region["h"]),
-                x=int(region["x"]),
-                y=int(region["y"]),
-                start=region["start_sec"],
-                end=region["end_sec"],
-                width=width,
-                height=height,
-            )
-        )
-    filters.append(f"setpts=PTS/{speed}")
-    filters.append(
+    """Trim, zoom, retime, and fit a clip to the output frame.
+
+    Zoom regions are timed in seconds of the trimmed clip before the speed change. Each region becomes its
+    own segment (split, trim, crop, scale) and the segments are concatenated, because crop and scale cannot
+    be switched on and off with enable= and the frame size must stay constant.
+    """
+    fit = (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
     )
+    tail = f"setpts=PTS/{speed},fps={fps},format=yuv420p"
     if min_duration and min_duration > 0:
-        filters.append(f"tpad=stop_mode=clone:stop_duration={min_duration:.3f}")
-    video = "[0:v]" + ",".join(filters) + "[vout]"
+        tail += f",tpad=stop_mode=clone:stop_duration={min_duration:.3f}"
+    head = f"[0:v]trim=start={start_sec}:end={end_sec if end_sec is not None else 86400},setpts=PTS-STARTPTS"
+    regions = sorted(zoom_regions, key=lambda region: float(region["start_sec"]))
+    if not regions:
+        video = f"{head},{fit},{tail}[vout]"
+    else:
+        clip_len = (end_sec - start_sec) if end_sec is not None else None
+        segments: list[tuple[float, float | None, dict | None]] = []
+        cursor = 0.0
+        for region in regions:
+            start, end = float(region["start_sec"]), float(region["end_sec"])
+            if clip_len is not None:
+                start, end = min(start, clip_len), min(end, clip_len)
+            if end - start < 1e-3 or start < cursor - 1e-6:
+                continue
+            if start - cursor > 1e-3:
+                segments.append((cursor, start, None))
+            segments.append((start, end, region))
+            cursor = end
+        if clip_len is None or clip_len - cursor > 1e-3:
+            segments.append((cursor, None, None))
+        if len(segments) == 1 and segments[0][2] is None:
+            video = f"{head},{fit},{tail}[vout]"
+        else:
+            labels = "".join(f"[z{index}]" for index in range(len(segments)))
+            lines = [f"{head},split={len(segments)}{labels}"]
+            for index, (start, end, region) in enumerate(segments):
+                chain = f"[z{index}]trim=start={start:.3f}"
+                if end is not None:
+                    chain += f":end={end:.3f}"
+                chain += ",setpts=PTS-STARTPTS"
+                if region is not None:
+                    w, h, x, y = zoom_crop_box(region, width, height, source_size)
+                    chain += f",crop={w}:{h}:{x}:{y}"
+                lines.append(f"{chain},{fit}[p{index}]")
+            inputs = "".join(f"[p{index}]" for index in range(len(segments)))
+            lines.append(f"{inputs}concat=n={len(segments)}:v=1:a=0,{tail}[vout]")
+            video = ";\n".join(lines)
     if mute:
         return video
     audio = f"[0:a]aresample=48000,aformat=channel_layouts=stereo,{atempo_chain(speed)}[aout]"
     return video + ";\n" + audio
+
+
+def build_clip_audio_mix(duration: float, delay_ms: int, with_narration: bool) -> str:
+    """Keep a clip's own audio for the whole scene and, when narrated, duck it under the voice."""
+    fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+    orig = f"[0:a]{fmt},apad=whole_dur={duration:.3f}"
+    if not with_narration:
+        return f"{orig}[aout]"
+    return (
+        f"{orig}[orig];\n"
+        f"[1:a]{fmt},adelay={delay_ms}|{delay_ms},apad=whole_dur={duration:.3f},asplit=2[voice][key];\n"
+        f"[orig][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[ducked];\n"
+        f"[ducked][voice]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
+    )
 
 
 def build_normalize_script(width: int, height: int, fps: int, has_audio: bool) -> str:

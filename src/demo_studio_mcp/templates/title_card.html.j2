@@ -4,16 +4,17 @@
 <meta charset="utf-8">
 <style>
   :root { {{ css }} }
-  html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: var(--bg); color: var(--text); font-family: {{ font }}; }
+  html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: {{ "transparent" if transparent else "var(--bg)" }}; color: var(--text); font-family: {{ font }}; }
   #stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
   .card { width: 78%; text-align: center; }
-  .badge { display: inline-block; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); font-size: {{ (height * 0.028)|round }}px; margin-bottom: 18px; }
+  .badge { display: inline-block; letter-spacing: 0.16em; color: var(--accent); font-size: {{ (height * 0.028)|round }}px; margin-bottom: 18px; }
   h1 { font-size: {{ (height * (0.09 if style == 'intro' else 0.07))|round }}px; margin: 0 0 16px; line-height: 1.05; }
   p { margin: 0 auto; max-width: 80%; color: var(--muted); font-size: {{ (height * 0.035)|round }}px; }
   .bar { width: 120px; height: 6px; margin: 28px auto 0; border-radius: 99px; background: var(--primary); }
 </style>
 </head>
 <body>
+  {% include "_background.html.j2" %}
   <div id="stage"><div class="card">
     {% if badge %}<div class="badge">{{ badge }}</div>{% endif %}
     <h1>{{ title }}</h1>
@@ -25,6 +26,7 @@
     const DURATION = {{ duration }};
     const master = gsap.timeline({paused: true});
     master.from(".card", {opacity: 0, scale: 0.96, duration: 0.7, ease: "power2.out"}, 0.15);
+    window.__staticFrom = master.duration() + 0.05;
     master.to({}, {duration: DURATION});
     window.__ready = false;
     window.seekTo = function(t) {

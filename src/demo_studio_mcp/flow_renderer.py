@@ -17,10 +17,10 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from demo_studio_mcp.binaries import ffmpeg_timeout, launch_browser, resolve_ffmpeg
-from demo_studio_mcp.ffmpeg_composer import require_ffmpeg
+from demo_studio_mcp.binaries import ffmpeg_timeout, launch_browser, probe_media, resolve_ffmpeg
+from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS, require_ffmpeg, run_ffmpeg
 from demo_studio_mcp.flow_layout import layout_flow
-from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, theme_css
+from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, display_badge, theme_css
 from demo_studio_mcp.subtitles import sentence_start_times, step_time
 
 ROOT = Path(__file__).resolve().parent
@@ -35,7 +35,35 @@ class CaptureCancelled(Exception):
     """Raised when a render job is cancelled mid-capture."""
 
 
-def render_title_html(project: Project, scene: TitleScene, duration: float, folder: Path) -> Path:
+def background_video(project: Project, scene) -> Path | None:
+    """Return the scene's background video, or None when it has an image or no background."""
+    relative = getattr(scene, "background_path", None)
+    if not relative or Path(relative).suffix.lower() not in VIDEO_EXTS:
+        return None
+    path = Path(project.folder) / relative
+    return path if path.is_file() else None
+
+
+def _background_vars(project: Project, scene, folder: Path, transparent: bool) -> dict:
+    relative = getattr(scene, "background_path", None)
+    plain = {"background_layer": False, "background_image": None, "background_dim": 0, "transparent": False}
+    if not relative:
+        return plain
+    source = Path(project.folder) / relative
+    if not source.is_file():
+        return plain
+    values = {"background_layer": True, "background_image": None, "background_dim": scene.background_dim, "transparent": False}
+    if source.suffix.lower() in VIDEO_EXTS:
+        values["transparent"] = transparent
+    else:
+        folder.mkdir(parents=True, exist_ok=True)
+        name = "background" + source.suffix.lower()
+        shutil.copyfile(source, folder / name)
+        values["background_image"] = name
+    return values
+
+
+def render_title_html(project: Project, scene: TitleScene, duration: float, folder: Path, transparent: bool = False) -> Path:
     settings = project.settings
     css = _css(settings.theme, settings.brand)
     html = ENV.get_template("title_card.html.j2").render(
@@ -45,14 +73,15 @@ def render_title_html(project: Project, scene: TitleScene, duration: float, fold
         font=settings.font_family,
         title=scene.title,
         subtitle=scene.subtitle or "",
-        badge=scene.badge_text or scene.style,
+        badge=display_badge(scene.badge_text or scene.style, scene.badge_case),
         style=scene.style,
         duration=duration,
+        **_background_vars(project, scene, folder, transparent),
     )
     return _write_html(folder, html)
 
 
-def render_summary_html(project: Project, scene: SummaryScene, duration: float, folder: Path) -> Path:
+def render_summary_html(project: Project, scene: SummaryScene, duration: float, folder: Path, transparent: bool = False) -> Path:
     settings = project.settings
     css = _css(settings.theme, settings.brand)
     html = ENV.get_template("summary_slide.html.j2").render(
@@ -62,10 +91,11 @@ def render_summary_html(project: Project, scene: SummaryScene, duration: float, 
         font=settings.font_family,
         title=scene.title,
         subtitle=scene.subtitle or "",
-        badge=scene.badge_text or "SUMMARY",
+        badge=display_badge(scene.badge_text or "SUMMARY", scene.badge_case),
         bullets=scene.bullets,
         layout=scene.layout,
         duration=duration,
+        **_background_vars(project, scene, folder, transparent),
     )
     return _write_html(folder, html)
 
@@ -85,7 +115,14 @@ def camera_pose(cx: float, cy: float, box_w: float, box_h: float, zoom: float, f
     }
 
 
-def render_flow_html(project: Project, scene: FlowScene, duration: float, folder: Path, show_step_captions: bool = True) -> Path:
+def render_flow_html(
+    project: Project,
+    scene: FlowScene,
+    duration: float,
+    folder: Path,
+    show_step_captions: bool = True,
+    transparent: bool = False,
+) -> Path:
     settings = project.settings
     theme = scene.theme_override or settings.theme
     laid = layout_flow(scene.flow_spec, settings.resolution[0], settings.resolution[1])
@@ -157,6 +194,7 @@ def render_flow_html(project: Project, scene: FlowScene, duration: float, folder
         duration=duration,
         show_step_captions=show_step_captions,
         data_json=Markup(json.dumps(data)),
+        **_background_vars(project, scene, folder, transparent),
     )
     return _write_html(folder, html)
 
@@ -171,22 +209,30 @@ def capture_html_to_mp4(
     log_path: Path,
     cancel=None,
     progress=None,
+    background_video: Path | None = None,
 ) -> None:
+    """Seek the page frame by frame and pipe PNG screenshots to ffmpeg.
+
+    With background_video the page is captured with a transparent background and laid over the
+    looping video, scaled to cover the frame.
+    """
     ffmpeg = require_ffmpeg()
     frames = max(1, round(duration * fps))
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        ffmpeg,
-        "-y",
-        "-f",
-        "image2pipe",
-        "-c:v",
-        "png",
-        "-framerate",
-        str(fps),
-        "-i",
-        "-",
+    cmd = [ffmpeg, "-y", "-f", "image2pipe", "-c:v", "png", "-framerate", str(fps), "-i", "-"]
+    if background_video is not None:
+        cmd += [
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(background_video),
+            "-filter_complex",
+            f"[1:v]{_cover(width, height)},fps={fps}[bg];[bg][0:v]overlay=0:0:shortest=1,format=yuv420p[v]",
+            "-map",
+            "[v]",
+        ]
+    cmd += [
         "-frames:v",
         str(frames),
         "-c:v",
@@ -205,7 +251,7 @@ def capture_html_to_mp4(
     log.write(("\n$ " + " ".join(cmd) + "\n").encode())
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
     try:
-        _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress)
+        _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress, transparent=background_video is not None)
     except Exception:
         if proc.poll() is None:
             proc.kill()
@@ -224,10 +270,18 @@ def capture_html_to_mp4(
         raise RuntimeError(f"ffmpeg frame encode failed: {tail}")
 
 
-def capture_html_png(html_path: Path, png_path: Path, width: int, height: int, timestamp: float) -> None:
+def capture_html_png(
+    html_path: Path,
+    png_path: Path,
+    width: int,
+    height: int,
+    timestamp: float,
+    background_video: Path | None = None,
+) -> None:
     from playwright.sync_api import sync_playwright
 
     png_path.parent.mkdir(parents=True, exist_ok=True)
+    target = png_path.with_name(png_path.stem + "-fg.png") if background_video is not None else png_path
     with sync_playwright() as playwright:
         browser = launch_browser(playwright, headless=True)
         page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
@@ -235,11 +289,36 @@ def capture_html_png(html_path: Path, png_path: Path, width: int, height: int, t
         page.wait_for_function("() => window.__ready === true", timeout=20000)
         page.evaluate("(t) => window.seekTo(t)", timestamp)
         page.wait_for_function("() => window.__ready === true", timeout=10000)
-        page.screenshot(path=str(png_path), type="png")
+        page.screenshot(path=str(target), type="png", omit_background=background_video is not None)
         browser.close()
+    if background_video is None:
+        return
+    length = probe_media(background_video).get("duration") or 0
+    stamp = timestamp % length if length > 0 else 0
+    cmd = [
+        require_ffmpeg(),
+        "-y",
+        "-ss",
+        f"{stamp:.3f}",
+        "-i",
+        str(background_video),
+        "-i",
+        str(target),
+        "-filter_complex",
+        f"[0:v]{_cover(width, height)}[bg];[bg][1:v]overlay=0:0",
+        "-frames:v",
+        "1",
+        str(png_path),
+    ]
+    run_ffmpeg(cmd, png_path.with_name("preview.log"), 60)
 
 
-def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress) -> None:
+def _cover(width: int, height: int) -> str:
+    return f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+
+
+def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress, transparent: bool = False) -> None:
+    """Pipe one screenshot per frame. Once the page reports window.__staticFrom, the last frame is reused."""
     from playwright.sync_api import sync_playwright
 
     if cancel and cancel():
@@ -252,7 +331,9 @@ def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress) 
         page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
         page.goto(html_path.as_uri())
         page.wait_for_function("() => window.__ready === true", timeout=20000)
+        static_from = page.evaluate("() => (typeof window.__staticFrom === 'number') ? window.__staticFrom : null")
         assert proc.stdin is not None
+        still: bytes | None = None
         for index in range(frames):
             if index % 10 == 0:
                 if cancel and cancel():
@@ -261,9 +342,16 @@ def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress) 
                     raise CaptureCancelled()
                 if progress:
                     progress(index, frames)
-            page.evaluate("(t) => window.seekTo(t)", index / fps)
+            if still is not None:
+                proc.stdin.write(still)
+                continue
+            stamp = index / fps
+            page.evaluate("(t) => window.seekTo(t)", stamp)
             page.wait_for_function("() => window.__ready === true", timeout=10000)
-            proc.stdin.write(page.screenshot(type="png"))
+            frame = page.screenshot(type="png", omit_background=transparent)
+            if static_from is not None and stamp >= static_from:
+                still = frame
+            proc.stdin.write(frame)
         browser.close()
 
 

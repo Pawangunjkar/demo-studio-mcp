@@ -92,11 +92,30 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
         end_sec: Annotated[float | None, Field(description="Trim end in seconds. Omit to keep the rest.")] = None,
         speed: Annotated[float, Field(description="Playback speed from 0.25 to 4.")] = 1,
         narration_script: Annotated[str | None, Field(description="Optional spoken script.")] = None,
-        mute_original_audio: Annotated[bool, Field(description="Drop the camera audio. Default true.")] = True,
-        zoom_regions: Annotated[str | None, Field(description="JSON list of {start_sec,end_sec,x,y,w,h}.")] = None,
+        mute_original_audio: Annotated[bool, Field(description="Drop the clip's own audio. Default true.")] = True,
+        zoom_regions: Annotated[
+            str | None,
+            Field(description="JSON list of {start_sec,end_sec,x,y,w,h}: seconds into the trimmed clip (before speed), source pixels."),
+        ] = None,
+        speed_mode: Annotated[str, Field(description="fixed uses speed; fit retimes the clip (0.25x-4x) to last as long as its narration.")] = "fixed",
+        insert_at: Annotated[int | None, Field(description="Storyboard position, 0 = first. Omit to append.")] = None,
+        transcript_path: Annotated[str | None, Field(description="Optional SRT/VTT of the clip's own speech, for subtitles.")] = None,
     ) -> str:
         """
-        Append an existing screen recording.
+        Add an existing screen recording or finished video as a scene.
+
+        The scene lasts as long as the trimmed clip at its speed (or its
+        narration, whichever is longer); a short clip holds its last frame.
+        With mute_original_audio=false the clip keeps its own sound, and any
+        narration plays over it with the original ducked underneath.
+
+        Zoom regions are aspect-corrected to the output frame and clamped
+        inside the picture, so any rectangle can be passed.
+
+        To prepend or append new scenes around a finished video that has its own
+        voice-over: add it with mute_original_audio=false, no narration_script,
+        and transcript_path set to its SRT so the burned/sidecar subtitles match.
+        Use insert_at=0 to put it first.
 
         Example:
             demo_add_video_clip_scene(project_id="acme-api-3f9a1c", video_path="take.mp4", speed=1.5)
@@ -106,10 +125,16 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
             return fmt_err(f"unsupported video type {suffix or '(none)'}", "use MP4, MOV, WebM, or MKV")
         if not 0.25 <= speed <= 4:
             return fmt_err("speed must be between 0.25 and 4", "pick a speed in that range")
+        if speed_mode not in ("fixed", "fit"):
+            return fmt_err("speed_mode must be fixed or fit", "pick one of those modes")
         try:
             regions = [ZoomRegion.model_validate(item) for item in json.loads(zoom_regions)] if zoom_regions else []
             project = store.load(project_id)
             relative = store.copy_asset(video_path, project)
+            text_rel = None
+            if transcript_path:
+                text_rel = store.copy_asset(transcript_path, project)
+                cues_from_transcript((store.folder_of(project) / text_rel).read_text(encoding="utf-8"))
             scene = VideoClipScene(
                 scene_id=store.new_scene_id(),
                 title=Path(video_path).stem or "Clip",
@@ -117,16 +142,23 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
                 start_sec=start_sec,
                 end_sec=end_sec,
                 speed=speed,
+                speed_mode=speed_mode,  # type: ignore[arg-type]
                 mute_original_audio=mute_original_audio,
                 zoom_regions=regions,
                 narration_script=narration_script,
-                narration_source="tts" if narration_script else "none",
+                narration_source="imported" if text_rel else ("tts" if narration_script else "none"),
+                transcript_path=text_rel,
             )
-            project.scenes.append(scene)
+            position = len(project.scenes) if insert_at is None else max(0, min(insert_at, len(project.scenes)))
+            project.scenes.insert(position, scene)
             store.save(project)
         except Exception as exc:
-            return fmt_err(str(exc), "check video_path and zoom_regions JSON")
-        return fmt_ok("Video clip added", [f"scene_id: {scene.scene_id}", f"video: {relative}"], {"scene_id": scene.scene_id})
+            return fmt_err(str(exc), "check video_path, zoom_regions JSON (no overlaps, end_sec > start_sec), and transcript_path")
+        return fmt_ok(
+            "Video clip added",
+            [f"scene_id: {scene.scene_id}", f"video: {relative}", f"position: {position}"],
+            {"scene_id": scene.scene_id, "position": position},
+        )
 
     @mcp.tool(structured_output=False)
     def demo_import_audio_or_transcript(

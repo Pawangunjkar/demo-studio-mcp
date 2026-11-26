@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDERER_VERSION = "5"
+RENDERER_VERSION = "6"
 
 THEMES: dict[str, dict[str, str]] = {
     "saas-dark": {
@@ -162,12 +162,49 @@ class KenBurns(BaseModel):
 
 
 class ZoomRegion(BaseModel):
-    start_sec: float
+    """Times are seconds into the trimmed clip, before the speed change. x, y, w, h are source pixels."""
+
+    start_sec: float = Field(ge=0)
     end_sec: float
-    x: float
-    y: float
-    w: float
-    h: float
+    x: float = Field(ge=0)
+    y: float = Field(ge=0)
+    w: float = Field(gt=0)
+    h: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def ordered(self) -> "ZoomRegion":
+        if self.end_sec <= self.start_sec:
+            raise ValueError("zoom region end_sec must be greater than start_sec")
+        return self
+
+
+def check_zoom_regions(regions: list[ZoomRegion]) -> list[ZoomRegion]:
+    """Return regions sorted by start time. Overlapping regions are rejected."""
+    ordered = sorted(regions, key=lambda region: region.start_sec)
+    for previous, current in zip(ordered, ordered[1:]):
+        if current.start_sec < previous.end_sec - 1e-6:
+            raise ValueError(
+                f"zoom regions overlap ({previous.start_sec}-{previous.end_sec}s and {current.start_sec}-{current.end_sec}s)"
+            )
+    return ordered
+
+
+BadgeCase = Literal["auto", "upper", "as_typed"]
+
+
+def display_badge(text: str | None, case: str = "auto") -> str:
+    """auto uppercases a badge unless a word mixes cases on purpose (for example "aOS" or "iPhone")."""
+    value = (text or "").strip()
+    if case == "as_typed":
+        return value
+    if case == "upper":
+        return value.upper()
+    words = [word for word in value.split() if any(char.isalpha() for char in word)]
+    plain = all(
+        word == word.lower() or word == word.upper() or (word[:1].isupper() and word[1:] == word[1:].lower())
+        for word in words
+    )
+    return value.upper() if plain else value
 
 
 class FlowNode(BaseModel):
@@ -239,24 +276,33 @@ class SceneBase(BaseModel):
     error: str | None = None
 
 
-class TitleScene(SceneBase):
+class BackgroundMixin(BaseModel):
+    """Optional image or video behind title, summary, and flow scenes, dimmed toward the theme background."""
+
+    background_path: str | None = None
+    background_dim: float = Field(default=0.55, ge=0, le=0.95)
+
+
+class TitleScene(SceneBase, BackgroundMixin):
     type: Literal["title"] = "title"
     subtitle: str | None = None
     badge_text: str | None = None
+    badge_case: BadgeCase = "auto"
     style: Literal["intro", "section", "outro"] = "intro"
     requested_duration_sec: float | None = None
 
 
-class SummaryScene(SceneBase):
+class SummaryScene(SceneBase, BackgroundMixin):
     type: Literal["summary"] = "summary"
     subtitle: str | None = None
     badge_text: str | None = None
+    badge_case: BadgeCase = "auto"
     bullets: list[str] = Field(default_factory=list)
     layout: Literal["list", "cards"] = "list"
     requested_duration_sec: float | None = None
 
 
-class FlowScene(SceneBase):
+class FlowScene(SceneBase, BackgroundMixin):
     type: Literal["flow"] = "flow"
     flow_spec: FlowSpec
     theme_override: str | None = None
@@ -278,9 +324,17 @@ class VideoClipScene(SceneBase):
     video_path: str
     start_sec: float = 0
     end_sec: float | None = None
-    speed: float = 1.0
+    speed: float = Field(default=1.0, ge=0.25, le=4.0)
+    speed_mode: Literal["fixed", "fit"] = "fixed"
     mute_original_audio: bool = True
     zoom_regions: list[ZoomRegion] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def valid_zooms(self) -> "VideoClipScene":
+        self.zoom_regions = check_zoom_regions(self.zoom_regions)
+        if self.end_sec is not None and self.end_sec <= self.start_sec:
+            raise ValueError("end_sec must be greater than start_sec")
+        return self
 
 
 class WebAction(BaseModel):
