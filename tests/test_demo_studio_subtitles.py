@@ -60,6 +60,22 @@ class SubtitleTests(unittest.TestCase):
                 self.assertLessEqual(len(line), 42)
             self.assertLessEqual(len(cue.text.splitlines()), 2)
 
+    def test_long_sentence_has_no_orphan_tail(self):
+        sentence = "Next up are code search with Solr and integrations with Jira, Perforce, and Jenkins."
+        cues = cues_from_words(_words(sentence, step=0.3))
+        self.assertGreaterEqual(len(cues), 2)
+        self.assertGreater(len(cues[-1].text.split()), 2)
+        self.assertTrue(cues[-1].text.rstrip().endswith("Jenkins."))
+        self.assertEqual(" ".join(cue.text.replace("\n", " ") for cue in cues), sentence)
+        for cue in cues:
+            self.assertLessEqual(len(cue.text.splitlines()), 2)
+            for line in cue.text.splitlines():
+                self.assertLessEqual(len(line), 42)
+
+    def test_short_sentence_stays_one_cue(self):
+        cues = cues_from_words(_words("Done."))
+        self.assertEqual([cue.text for cue in cues], ["Done."])
+
     def test_alignment_keeps_sentence_punctuation(self):
         script = "Alpha one. Beta two. Gamma three."
         heard = _words("Alpha one Beta two Gamma three", step=0.3)

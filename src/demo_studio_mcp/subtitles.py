@@ -116,29 +116,64 @@ def cues_from_words(words: list[WordTiming], max_seconds: float = 6.0) -> list[C
     """At most 42 characters per line, 2 lines, and max_seconds.
 
     A cue always ends at sentence punctuation, so it never holds the end of
-    one sentence and the start of the next.
+    one sentence and the start of the next. When a sentence needs several
+    cues, words move back from the previous cue so the last one is never a
+    one- or two-word flash.
     """
     cues: list[Cue] = []
-    bucket: list[WordTiming] = []
-
-    def flush() -> None:
-        if not bucket:
-            return
-        start = bucket[0].start_sec
-        end = min(bucket[-1].end_sec, start + max_seconds)
-        cues.append(Cue(start, max(end, start + 0.3), _wrap_words(bucket)))
-        bucket.clear()
-
-    for word in words:
-        if bucket and word.end_sec - bucket[0].start_sec > max_seconds:
-            flush()
-        if bucket and not _fits(bucket + [word]):
-            flush()
-        bucket.append(word)
-        if word.text.rstrip().endswith((".", "!", "?")):
-            flush()
-    flush()
+    for sentence in _sentence_groups(words):
+        for chunk in _balanced_chunks(sentence, max_seconds):
+            start = chunk[0].start_sec
+            end = min(chunk[-1].end_sec, start + max_seconds)
+            cues.append(Cue(start, max(end, start + 0.3), _wrap_words(chunk)))
     return cues
+
+
+_ORPHAN_MAX_WORDS = 2
+_ORPHAN_MAX_SECONDS = 1.2
+
+
+def _sentence_groups(words: list[WordTiming]) -> list[list[WordTiming]]:
+    groups: list[list[WordTiming]] = []
+    current: list[WordTiming] = []
+    for word in words:
+        current.append(word)
+        if word.text.rstrip().endswith((".", "!", "?")):
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _greedy_chunks(words: list[WordTiming], max_seconds: float) -> list[list[WordTiming]]:
+    chunks: list[list[WordTiming]] = []
+    bucket: list[WordTiming] = []
+    for word in words:
+        if bucket and (word.end_sec - bucket[0].start_sec > max_seconds or not _fits(bucket + [word])):
+            chunks.append(bucket)
+            bucket = []
+        bucket.append(word)
+    if bucket:
+        chunks.append(bucket)
+    return chunks
+
+
+def _is_orphan(chunk: list[WordTiming]) -> bool:
+    return len(chunk) <= _ORPHAN_MAX_WORDS or chunk[-1].end_sec - chunk[0].start_sec < _ORPHAN_MAX_SECONDS
+
+
+def _balanced_chunks(words: list[WordTiming], max_seconds: float) -> list[list[WordTiming]]:
+    chunks = _greedy_chunks(words, max_seconds)
+    while len(chunks) > 1 and _is_orphan(chunks[-1]):
+        previous, last = chunks[-2], chunks[-1]
+        if len(previous) <= 1:
+            break
+        kept, moved = previous[:-1], [previous[-1], *last]
+        if _is_orphan(kept) or not _fits(moved) or moved[-1].end_sec - moved[0].start_sec > max_seconds:
+            break
+        chunks[-2], chunks[-1] = kept, moved
+    return chunks
 
 
 def cues_from_transcript(text: str) -> list[Cue]:
