@@ -325,7 +325,10 @@ class RenderJob(BaseModel):
     job_id: str
     project_id: str
     state: Literal["queued", "running", "succeeded", "failed", "cancelled"] = "queued"
-    stage: Literal["validating", "tts", "rendering_scenes", "composing", "captions", "done"] = "validating"
+    stage: Literal["waiting_for_slot", "validating", "tts", "rendering_scenes", "composing", "captions", "done"] = "validating"
+    queue_position: int | None = None
+    owner_pid: int | None = None
+    owner_host: str | None = None
     percent: float = 0
     current_scene_id: str | None = None
     scenes_cached: int = 0

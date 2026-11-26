@@ -159,11 +159,19 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             overwrite=overwrite,
         )
         if async_mode:
+            busy = jobs.active_renders()
+            waiting_behind = busy if len(busy) >= jobs.workers else []
             job = jobs.create(project, **options)
-            return fmt_ok(
-                "Render queued",
-                [f"job_id: {job.job_id}", "poll demo_get_render_status until state is succeeded or failed"],
-                {"job_id": job.job_id, "state": job.state},
+            lines = [f"job_id: {job.job_id}", "poll demo_get_render_status until state is succeeded or failed"]
+            if waiting_behind:
+                lines.append(f"waiting for a render slot behind: {'; '.join(waiting_behind)}")
+            return fmt_ok("Render queued", lines, {"job_id": job.job_id, "state": job.state, "waiting_behind": waiting_behind})
+        if not await asyncio.to_thread(jobs.acquire_sync_slot, project.project_id):
+            busy = jobs.active_renders()
+            detail = f" (running: {'; '.join(busy)})" if busy else ""
+            return fmt_err(
+                f"all {jobs.workers} render slot(s) are busy{detail}",
+                "use async_mode=true to queue this render, or raise DEMO_STUDIO_RENDER_WORKERS",
             )
         loop = asyncio.get_running_loop()
 
@@ -191,6 +199,8 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             if work is not None:
                 hint = f"the work folder was kept at {work}"
             return fmt_err(str(exc), hint)
+        finally:
+            jobs.release_sync_slot(project.project_id)
         return fmt_ok(
             "Render finished",
             [f"mp4: {result['mp4']}", f"srt: {result['srt']}", f"cached: {result['cached']}", f"rendered: {result['rendered']}"],
@@ -203,6 +213,8 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
     ) -> str:
         """
         Read a render job. States are queued, running, succeeded, failed, and cancelled.
+        A queued job in stage waiting_for_slot is waiting for another render to finish;
+        queue_position is its place in line (1 = next).
 
         Example:
             demo_get_render_status(job_id="...")
@@ -212,9 +224,13 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             return fmt_err(f"job not found: {job_id}", "use the job_id returned by demo_render_project")
         payload = job.model_dump(mode="json")
         mark = "✅" if job.state == "succeeded" else ("❌" if job.state == "failed" else "⚠️")
-        lines = [
-            f"state: {job.state}",
-            f"stage: {job.stage}",
+        lines = [f"state: {job.state}", f"stage: {job.stage}"]
+        if job.state == "queued" and job.stage == "waiting_for_slot":
+            busy = jobs.active_renders()
+            payload["waiting_behind"] = busy
+            lines.append(f"queue_position: {job.queue_position or '-'}")
+            lines.append(f"waiting_behind: {'; '.join(busy) if busy else '-'}")
+        lines += [
             f"percent: {job.percent}",
             f"cached: {job.scenes_cached}",
             f"rendered: {job.scenes_rendered}",
