@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
+from demo_studio_mcp.binaries import launch_browser
 from demo_studio_mcp.models import WebAction
 
 ROOT = Path(__file__).resolve().parent
@@ -48,7 +49,7 @@ def record_walkthrough(url: str, actions: list[WebAction], viewport: tuple[int, 
     output_dir.mkdir(parents=True, exist_ok=True)
     video_path: Path | None = None
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        browser = launch_browser(playwright, headless=True)
         context = browser.new_context(
             viewport={"width": viewport[0], "height": viewport[1]},
             record_video_dir=str(output_dir),

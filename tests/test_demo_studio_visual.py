@@ -126,10 +126,12 @@ class VisualTests(unittest.TestCase):
     def test_camera_centers_far_nodes(self):
         from playwright.sync_api import sync_playwright
 
+        from demo_studio_mcp.binaries import launch_browser
+
         html = self.html_on
         offsets = {}
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            browser = launch_browser(playwright, headless=True)
             page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
             page.goto(html.as_uri())
             page.wait_for_function("() => window.__ready === true")
@@ -427,6 +429,7 @@ class VisualTests(unittest.TestCase):
     def _open_flow(self, spec: dict, duration: float, narration_script: str | None = None):
         from playwright.sync_api import sync_playwright
 
+        from demo_studio_mcp.binaries import launch_browser
         from demo_studio_mcp.flow_renderer import render_flow_html
 
         added = self.server.demo_add_flow_diagram_scene(
@@ -442,7 +445,7 @@ class VisualTests(unittest.TestCase):
         folder = Path(self.server._store.folder_of(project)) / "scenes" / scene_id
         html = render_flow_html(project, scene, duration, folder)
         playwright = sync_playwright().start()
-        browser = playwright.chromium.launch(headless=True)
+        browser = launch_browser(playwright, headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
         page.goto(html.as_uri())
         page.wait_for_function("() => window.__ready === true", timeout=15000)

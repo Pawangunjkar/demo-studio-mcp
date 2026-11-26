@@ -25,7 +25,13 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 from starlette.responses import JSONResponse
 
-from demo_studio_mcp.binaries import chromium_executable, resolve_ffmpeg, resolve_ffprobe, tool_version
+from demo_studio_mcp.binaries import (
+    browser_executable_info,
+    chromium_executable,
+    resolve_ffmpeg,
+    resolve_ffprobe,
+    tool_version,
+)
 from demo_studio_mcp.credential_store import CredentialStore
 from demo_studio_mcp.flow_tools import register_flow_tools
 from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, THEMES
@@ -35,6 +41,12 @@ from demo_studio_mcp.recording_tools import register_recording_tools
 from demo_studio_mcp.render_jobs import JobManager
 from demo_studio_mcp.render_tools import register_render_tools
 from demo_studio_mcp.scene_tools import register_scene_tools
+from demo_studio_mcp.tts_engine import (
+    TLS_INSPECTION_HINT,
+    is_ssl_error,
+    os_trust_ssl_context,
+    use_os_trust_for_edge_tts,
+)
 
 mcp = MCPServer(
     "demo-studio",
@@ -47,6 +59,8 @@ mcp = MCPServer(
         "and poll demo_get_render_status. All tools take project_id; ids come from demo_list_projects."
     ),
 )
+
+use_os_trust_for_edge_tts()
 
 _credentials = CredentialStore()
 _store = ProjectStore()
@@ -123,21 +137,28 @@ def demo_check_environment() -> str:
         lines.append("⚠️ ffprobe: not found. Durations will be parsed from ffmpeg -i stderr.")
         lines.append("  hint: install ffprobe or set DEMO_STUDIO_FFPROBE")
 
-    chromium = chromium_executable()
+    chromium, browser_source = browser_executable_info()
     if chromium:
-        lines.append(f"✅ chromium: {chromium}")
+        lines.append(f"✅ chromium ({browser_source}): {chromium}")
     else:
         ok = False
-        lines.append("❌ chromium: Playwright Chromium is not installed")
-        lines.append("  hint: uv run playwright install chromium")
+        lines.append("❌ chromium: Playwright Chromium and system Chrome/Edge were not found")
+        lines.append(
+            "  hint: uv run playwright install chromium (or set DEMO_STUDIO_BROWSER_CHANNEL=chrome or msedge)"
+        )
 
-    voices_error = _edge_reachability()
-    if voices_error is None:
+    voices_exc = _edge_reachability_error()
+    if voices_exc is None:
         lines.append("✅ edge-tts: voice list reachable")
     else:
         ok = False
-        lines.append(f"❌ edge-tts: {voices_error}")
-        lines.append("  hint: retry, or set an OpenAI/ElevenLabs key with demo_set_tts_credentials")
+        lines.append(f"❌ edge-tts: {voices_exc}")
+        hint = (
+            TLS_INSPECTION_HINT
+            if is_ssl_error(voices_exc)
+            else "retry, or set an OpenAI/ElevenLabs key with demo_set_tts_credentials"
+        )
+        lines.append(f"  hint: {hint}")
 
     root = _writable_root()
     if root is None:
@@ -198,7 +219,8 @@ def demo_list_voices(
         voices = _list_voices(provider, language)
     except Exception as exc:
         print(f"list voices failed: {exc}", file=sys.stderr)
-        return fmt_err(str(exc), "retry, or pick provider edge, openai, or elevenlabs")
+        hint = TLS_INSPECTION_HINT if is_ssl_error(exc) else "retry, or pick provider edge, openai, or elevenlabs"
+        return fmt_err(str(exc), hint)
     if not voices:
         return fmt_err("no voices matched", "drop the language filter or check the provider name")
     lines = [f"{item['name']}  locale={item['locale']}  gender={item['gender']}" for item in voices[:80]]
@@ -377,12 +399,17 @@ def _writable_root() -> str | None:
         return None
 
 
-def _edge_reachability() -> str | None:
+def _edge_reachability_error() -> Exception | None:
     try:
         _list_voices("edge", None, reachability=True)
         return None
     except Exception as exc:
-        return str(exc)
+        return exc
+
+
+def _edge_reachability() -> str | None:
+    exc = _edge_reachability_error()
+    return str(exc) if exc is not None else None
 
 
 def _list_voices(provider: str, language: str | None, reachability: bool = False) -> list[dict[str, str]]:
@@ -450,6 +477,7 @@ def _elevenlabs_voices(api_key: str) -> list[dict[str, str]]:
         "https://api.elevenlabs.io/v1/voices",
         headers={"xi-api-key": api_key},
         timeout=20,
+        verify=os_trust_ssl_context(),
     )
     response.raise_for_status()
     voices = []

@@ -17,7 +17,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from demo_studio_mcp.binaries import ffmpeg_timeout, resolve_ffmpeg
+from demo_studio_mcp.binaries import ffmpeg_timeout, launch_browser, resolve_ffmpeg
 from demo_studio_mcp.ffmpeg_composer import require_ffmpeg
 from demo_studio_mcp.flow_layout import layout_flow
 from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, theme_css
@@ -229,7 +229,7 @@ def capture_html_png(html_path: Path, png_path: Path, width: int, height: int, t
 
     png_path.parent.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        browser = launch_browser(playwright, headless=True)
         page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
         page.goto(html_path.as_uri())
         page.wait_for_function("() => window.__ready === true", timeout=20000)
@@ -245,7 +245,7 @@ def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress) 
     if cancel and cancel():
         raise CaptureCancelled()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        browser = launch_browser(playwright, headless=True)
         if cancel and cancel():
             browser.close()
             raise CaptureCancelled()

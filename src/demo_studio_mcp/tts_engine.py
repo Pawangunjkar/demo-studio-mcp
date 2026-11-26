@@ -11,13 +11,50 @@ are estimated from the audio duration.
 from __future__ import annotations
 
 import asyncio
+import ssl
 from pathlib import Path
 from typing import Protocol
 
 import httpx
+import truststore
 
 from demo_studio_mcp.binaries import probe_duration
 from demo_studio_mcp.models import Settings, WordTiming
+
+TLS_INSPECTION_HINT = (
+    "TLS inspection / corporate proxy detected; a root certificate is not trusted. "
+    "Ensure the proxy root CA is installed in the OS trust store."
+)
+
+
+def os_trust_ssl_context() -> ssl.SSLContext:
+    """Build an SSLContext backed by the operating system trust store."""
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
+def use_os_trust_for_edge_tts() -> None:
+    """Configure edge-tts modules to verify TLS using the OS certificate store."""
+    import edge_tts.communicate
+    import edge_tts.voices
+
+    ctx = os_trust_ssl_context()
+    edge_tts.communicate._SSL_CTX = ctx
+    edge_tts.voices._SSL_CTX = ctx
+
+
+def is_ssl_error(exc: BaseException) -> bool:
+    """Return True if *exc* or its cause chain represents a TLS verification failure."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            return True
+        msg = str(cur)
+        if "CERTIFICATE_VERIFY_FAILED" in msg or "SSLCertVerificationError" in msg:
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
 
 
 class TTSProvider(Protocol):
@@ -34,6 +71,7 @@ class EdgeTTSProvider:
     async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]:
         import edge_tts
 
+        use_os_trust_for_edge_tts()
         communicate = edge_tts.Communicate(text, voice or "en-US-AriaNeural", boundary="WordBoundary")
         words: list[WordTiming] = []
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -47,6 +85,8 @@ class EdgeTTSProvider:
                         end = start + float(chunk["duration"]) / 10_000_000
                         words.append(WordTiming(text=str(chunk.get("text") or ""), start_sec=start, end_sec=end))
         except Exception as exc:
+            if is_ssl_error(exc):
+                raise RuntimeError(f"edge-tts failed ({exc}). {TLS_INSPECTION_HINT}") from exc
             raise RuntimeError(
                 f"edge-tts failed ({exc}). Retry, or set another provider with demo_set_tts_credentials."
             ) from exc
@@ -63,12 +103,17 @@ class OpenAITTSProvider:
 
     async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]:
         payload = {"model": "tts-1", "voice": voice or "alloy", "input": text}
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(
-                "https://api.openai.com/v1/audio/speech",
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                json=payload,
-            )
+        try:
+            async with httpx.AsyncClient(timeout=120, verify=os_trust_ssl_context()) as client:
+                response = await client.post(
+                    "https://api.openai.com/v1/audio/speech",
+                    headers={"Authorization": f"Bearer {self._api_key}"},
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            if is_ssl_error(exc):
+                raise RuntimeError(f"OpenAI TTS TLS error ({exc}). {TLS_INSPECTION_HINT}") from exc
+            raise RuntimeError(f"OpenAI TTS request failed: {exc}") from exc
         if response.status_code >= 400:
             raise RuntimeError(f"OpenAI TTS failed with HTTP {response.status_code}")
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,12 +130,17 @@ class ElevenLabsProvider:
 
     async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]:
         voice_id = voice or "21m00Tcm4TlvDq8ikWAM"
-        async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-                headers={"xi-api-key": self._api_key, "accept": "audio/mpeg"},
-                json={"text": text, "model_id": "eleven_multilingual_v2"},
-            )
+        try:
+            async with httpx.AsyncClient(timeout=120, verify=os_trust_ssl_context()) as client:
+                response = await client.post(
+                    f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                    headers={"xi-api-key": self._api_key, "accept": "audio/mpeg"},
+                    json={"text": text, "model_id": "eleven_multilingual_v2"},
+                )
+        except httpx.HTTPError as exc:
+            if is_ssl_error(exc):
+                raise RuntimeError(f"ElevenLabs TTS TLS error ({exc}). {TLS_INSPECTION_HINT}") from exc
+            raise RuntimeError(f"ElevenLabs TTS request failed: {exc}") from exc
         if response.status_code >= 400:
             raise RuntimeError(f"ElevenLabs TTS failed with HTTP {response.status_code}")
         out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -117,7 +117,7 @@ demo-studio-mcp/
 │   └── templates/               # Jinja2 HTML/SVG templates, cursor overlay JS, vendored GSAP
 ├── examples/
 │   └── build_sample_demo.py     # End-to-end 1080p sample storyboard + cache-hit check
-├── tests/                       # 49 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX)
+├── tests/                       # 54 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX, enterprise TLS)
 ├── pyproject.toml               # Hatchling build config + `demo-studio-mcp` console script + ruff T20
 ├── Dockerfile                   # Streamable HTTP container with FFmpeg + Chromium
 ├── mcpize.yaml                  # Hosted HTTP runtime config
@@ -168,7 +168,7 @@ uv run demo-studio-mcp
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "/absolute/path/to/demo-studio-mcp", "demo-studio-mcp"]
+      "args": ["run", "--frozen", "--directory", "/absolute/path/to/demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
@@ -177,7 +177,7 @@ uv run demo-studio-mcp
 ### Claude Code
 
 ```bash
-claude mcp add demo-studio -- uv run --directory /absolute/path/to/demo-studio-mcp demo-studio-mcp
+claude mcp add demo-studio -- uv run --frozen --directory /absolute/path/to/demo-studio-mcp demo-studio-mcp
 ```
 
 ### Claude Desktop / Antigravity / VS Code (Continue/Cline) / Windsurf
@@ -187,11 +187,28 @@ claude mcp add demo-studio -- uv run --directory /absolute/path/to/demo-studio-m
   "mcpServers": {
     "demo-studio": {
       "command": "uv",
-      "args": ["run", "--directory", "/absolute/path/to/demo-studio-mcp", "demo-studio-mcp"]
+      "args": ["run", "--frozen", "--directory", "/absolute/path/to/demo-studio-mcp", "demo-studio-mcp"]
     }
   }
 }
 ```
+
+**Offline / enterprise startup alternative (skip `uv` on every start):**
+
+Point your MCP client directly at the virtual environment's Python interpreter so startup never contacts PyPI or checks `uv.lock`:
+
+```json
+{
+  "mcpServers": {
+    "demo-studio": {
+      "command": "C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "demo_studio_mcp"]
+    }
+  }
+}
+```
+
+*(On macOS/Linux use `/absolute/path/to/demo-studio-mcp/.venv/bin/python`.)*
 
 On Windows, use a path like `C:\\AI_Workspaces\\Anti_Workspace\\demo-studio-mcp`.
 
@@ -207,6 +224,7 @@ All settings are optional — see [`.env.example`](.env.example).
 | `DEMO_STUDIO_CACHE_DIR` | `~/.demo-studio-mcp-cache` | Optional TTS credential store and voice cache. |
 | `DEMO_STUDIO_FFMPEG` | discovered, then `imageio-ffmpeg` | Custom `ffmpeg` binary path. |
 | `DEMO_STUDIO_FFPROBE` | `ffprobe` on `PATH` | Custom `ffprobe` path (falls back to `ffmpeg -i`). |
+| `DEMO_STUDIO_BROWSER_CHANNEL` | `auto` | `auto` (Playwright Chromium, then Chrome/Edge fallback), `chromium`, `chrome`, or `msedge`. Set `chrome`/`msedge` if Chromium downloads are blocked. |
 | `DEMO_STUDIO_RENDER_WORKERS` | `1` | Concurrent background render threads. |
 | `DEMO_STUDIO_ALLOW_FILE_URLS` | unset | Set to `1` to allow `file://` URLs in `demo_record_web_clip`. |
 | `OPENAI_API_KEY` | unset | Optional OpenAI TTS key. |
@@ -327,8 +345,8 @@ uv run python examples/build_sample_demo.py
 | Symptom | What to do |
 |---|---|
 | FFmpeg not found | Install FFmpeg on `PATH`, let `imageio-ffmpeg` supply it, or set `DEMO_STUDIO_FFMPEG`. |
-| Chromium missing | Run `uv run playwright install chromium`. |
-| `edge-tts` error | Public endpoint rejected the request; retry or pass `tts_provider="openai"` / `"elevenlabs"`. |
+| Chromium missing | Run `uv run playwright install chromium`, or set `DEMO_STUDIO_BROWSER_CHANNEL=chrome` / `msedge` to use an installed browser (`auto` also falls back to Chrome/Edge). |
+| `edge-tts` SSL / `CERTIFICATE_VERIFY_FAILED` | `truststore` loads the OS certificate store automatically. Ensure your corporate proxy/Zscaler root CA is trusted by the OS, or pass `tts_provider="openai"` / `"elevenlabs"`. |
 | App Control blocks a DLL on Windows | Keep locked pins (`pydantic==2.13.5`, `pydantic-core==2.46.5`) and `mcp>=2.3,<3`. See [DECISIONS.md](DECISIONS.md). |
 | `ffprobe` missing | Expected when not installed globally; durations are parsed from `ffmpeg -i` stderr. |
 | HTTP mode cannot access local paths | Paths are resolved on the server filesystem; use `stdio` when assets are on your local machine. |
@@ -342,7 +360,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**49 tests**) covers models, project store/caching, flow layout, subtitle punctuation alignment & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, and `.pptx` presentation export.
+The test suite (**54 tests**) covers models, project store/caching, flow layout, subtitle punctuation alignment & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
 
 ---
 
