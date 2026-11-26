@@ -25,6 +25,7 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 from starlette.responses import JSONResponse
 
+from demo_studio_mcp import __version__
 from demo_studio_mcp.binaries import (
     browser_executable_info,
     chromium_executable,
@@ -51,7 +52,7 @@ from demo_studio_mcp.tts_engine import (
 mcp = MCPServer(
     "demo-studio",
     title="Demo Studio",
-    version="1.1.0",
+    version=__version__,
     instructions=(
         "Demo Studio MCP Server — plan, animate, narrate and render software demo videos. "
         "Run demo_check_environment first. Create a project with demo_create_project, add scenes "

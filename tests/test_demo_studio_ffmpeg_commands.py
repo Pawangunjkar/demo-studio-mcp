@@ -49,8 +49,7 @@ class FfmpegCommandTests(unittest.TestCase):
 
     def test_caption_burn_uses_bare_name_for_windows_path(self):
         folder = Path(tempfile.mkdtemp())
-        source = Path(r"C:\Users\pawan\AppData\Local\Temp")
-        source.mkdir(parents=True, exist_ok=True)
+        source = Path(tempfile.mkdtemp(prefix="demo-studio-captions-src-"))
         caption = source / "demo-studio-captions.ass"
         caption.write_text(write_lower_third_ass([Cue(0, 1, "Hello")], 1920, 1080), encoding="utf-8")
         work = folder / "work"

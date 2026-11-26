@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Starting a second server process on the same `DEMO_STUDIO_HOME` no longer marks the other process's live renders as `failed` (`interrupted_by_restart`). Jobs now record `owner_pid` / `owner_host`; recovery only fails jobs whose owner process is gone (legacy jobs without an owner keep the old behavior). Stale `queued` jobs from a dead process are now failed too, instead of staying queued forever.
+- `async_mode=false` renders now honor `DEMO_STUDIO_RENDER_WORKERS` instead of bypassing the limit. They wait up to 5 seconds for a slot, then return a clear "render slot(s) are busy" error naming the running render.
+- Subtitle cues no longer end a long sentence with a one- or two-word flash (for example a lone "Jenkins."); words move back from the previous cue while both cues still fit the 2 × 42-character and duration limits.
+- `test_caption_burn_uses_bare_name_for_windows_path` no longer hardcodes a user-specific `C:\Users\...` path, so the suite passes on any machine.
+
+### Added
+
+- Render jobs waiting behind another render report `stage: waiting_for_slot`, a live `queue_position`, and `waiting_behind` in `demo_get_render_status`; `demo_render_project(async_mode=true)` says up front when the job will wait.
+
 ## [1.1.0] - 2026-11-26
 
 ### Added

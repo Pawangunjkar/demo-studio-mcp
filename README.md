@@ -225,7 +225,7 @@ All settings are optional — see [`.env.example`](.env.example).
 | `DEMO_STUDIO_FFMPEG` | discovered, then `imageio-ffmpeg` | Custom `ffmpeg` binary path. |
 | `DEMO_STUDIO_FFPROBE` | `ffprobe` on `PATH` | Custom `ffprobe` path (falls back to `ffmpeg -i`). |
 | `DEMO_STUDIO_BROWSER_CHANNEL` | `auto` | `auto` (Playwright Chromium, then Chrome/Edge fallback), `chromium`, `chrome`, or `msedge`. Set `chrome`/`msedge` if Chromium downloads are blocked. |
-| `DEMO_STUDIO_RENDER_WORKERS` | `1` | Concurrent background render threads. |
+| `DEMO_STUDIO_RENDER_WORKERS` | `1` | Maximum concurrent renders per server process, for both async jobs and `async_mode=false` renders. |
 | `DEMO_STUDIO_ALLOW_FILE_URLS` | unset | Set to `1` to allow `file://` URLs in `demo_record_web_clip`. |
 | `OPENAI_API_KEY` | unset | Optional OpenAI TTS key. |
 | `ELEVENLABS_API_KEY` | unset | Optional ElevenLabs TTS key. |
@@ -294,7 +294,7 @@ Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud
 |---|---|---|
 | `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?` | Renders one PNG frame (`title`, `summary`, `flow`, or `screenshot`) at `timestamp_sec`. |
 | `demo_render_project` | `project_id`, `voice?`, `tts_provider`, `bg_music_path?`, `burn_subtitles`, `caption_style`, `transition_type`, `async_mode`, `write_vtt?`, `overwrite` | Renders storyboard (default: `burn_subtitles=false`, `transition_type="fade"`, `async_mode=true`). |
-| `demo_get_render_status` | `job_id` | Returns state, stage, progress percent, output paths, and `log_path`. |
+| `demo_get_render_status` | `job_id` | Returns state, stage, progress percent, output paths, and `log_path`. A job waiting behind another render shows `stage: waiting_for_slot`, its `queue_position`, and which render it is `waiting_behind`. |
 | `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
 | `demo_export_presentation` | `project_id`, `flow_mode`, `include_agenda`, `include_notes`, `render_visuals`, `output_path?` | Exports a themed 16:9 PowerPoint (`.pptx`) deck with `overview` or `step_by_step` flows, optional agenda slide, and Speaker Notes. |
 
@@ -350,6 +350,9 @@ uv run python examples/build_sample_demo.py
 | App Control blocks a DLL on Windows | Keep locked pins (`pydantic==2.13.5`, `pydantic-core==2.46.5`) and `mcp>=2.3,<3`. See [DECISIONS.md](DECISIONS.md). |
 | `ffprobe` missing | Expected when not installed globally; durations are parsed from `ffmpeg -i` stderr. |
 | HTTP mode cannot access local paths | Paths are resolved on the server filesystem; use `stdio` when assets are on your local machine. |
+| Render stays `queued` | Another render holds the slot. `demo_get_render_status` shows `waiting_for_slot`, `queue_position`, and `waiting_behind`. Wait, cancel the other job, or raise `DEMO_STUDIO_RENDER_WORKERS`. |
+| `async_mode=false` returns "render slot(s) are busy" | Synchronous renders now honor `DEMO_STUDIO_RENDER_WORKERS` too. Use `async_mode=true` to queue instead. |
+| Two server processes share one `DEMO_STUDIO_HOME` | Supported: each job records its owner process, so a newly started server only marks jobs failed (`interrupted_by_restart`) when their owner process is gone. |
 
 ---
 
@@ -360,7 +363,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**54 tests**) covers models, project store/caching, flow layout, subtitle punctuation alignment & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
+The test suite (**60 tests**) covers models, project store/caching, render job queueing and restart recovery, flow layout, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
 
 ---
 
