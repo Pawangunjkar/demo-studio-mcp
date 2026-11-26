@@ -86,6 +86,8 @@ class StdioTests(unittest.TestCase):
             "demo_delete_project",
             "demo_add_title_scene",
             "demo_add_screenshot_scene",
+            "demo_add_summary_slide",
+            "demo_update_scene",
             "demo_validate_flow_spec",
             "demo_add_flow_diagram_scene",
             "demo_record_web_clip",
@@ -97,6 +99,7 @@ class StdioTests(unittest.TestCase):
             "demo_render_project",
             "demo_get_render_status",
             "demo_cancel_render",
+            "demo_export_presentation",
         }
         self.assertEqual(set(names), required)
         for tool in listed:

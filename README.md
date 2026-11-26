@@ -18,7 +18,7 @@
 - [Installation & Setup](#-installation--setup)
 - [Configuring Your AI Client](#-configuring-your-ai-client)
 - [Environment Variables](#-environment-variables)
-- [Complete Tool Reference (20 tools)](#-complete-tool-reference-20-tools)
+- [Complete Tool Reference (23 tools)](#-complete-tool-reference-23-tools)
 - [MCP Prompts & Resources](#-mcp-prompts--resources)
 - [Example Workflow](#-example-workflow)
 - [Security Best Practices](#-security-best-practices)
@@ -46,7 +46,8 @@ Instead of recording raw desktop screens, **Demo Studio MCP Server** builds soft
 | **Animated Flow Diagrams** | Pure-Python rank layout + barycenter crossing minimization + cubic Bezier edges, paired with Chromium/GSAP capture: browser-measured node cards, frame-proportional gaps, edge-label chips, glowing packets, pulsing active halos, short step pills, and `guided` (overview → step focus → overview) or `static` camera modes. |
 | **Annotated Screenshots** | Optional macOS or browser window chrome, smooth Ken Burns pan/zoom, spotlight dimming around highlighted regions with accent outlines, and callout badges. |
 | **Scripted Web Walkthroughs** | Playwright browser automation (`goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for`) with a visible animated cursor overlay. |
-| **Video Clips & Title Cards** | Trim, speed-adjust (`0.25x`–`4x`), and zoom existing `.mp4`/`.mov`/`.webm`/`.mkv` clips, plus themed intro/section/outro title cards. |
+| **Video Clips & Slides** | Trim, speed-adjust (`0.25x`–`4x`), and zoom existing `.mp4`/`.mov`/`.webm`/`.mkv` clips (holding the final frame if narration runs longer), plus themed `title` and animated `summary` bullet/card slides. |
+| **PowerPoint (.pptx) Export** | Pure-Python 16:9 OOXML presentation generator (`demo_export_presentation`) that turns any storyboard into a themed deck with an optional agenda slide, `overview` or `step_by_step` flow slides, screenshot/video visuals, and narration in Speaker Notes. |
 | **TTS & Punctuation-Safe Captions** | Word-level alignment (`edge-tts` WordBoundary events or duration estimation) with `align_words_to_script` restoring script punctuation; writes SRT/VTT sidecars and optional lower-third or word-highlight ASS burned subtitles. |
 | **FFmpeg Composition** | Normalizes clips to target resolution/fps, joins with `xfade`/`acrossfade` transitions or concat demuxer, applies loudness normalization (`loudnorm` with digital-silence guard) and optional background-music ducking, and cleans temporary work files from `scenes/_compose/` after writing deliverables to `out/`. |
 | **Background Jobs & Previews** | Asynchronous `JobManager` worker threads with progress percentages, cancellation support, and single-frame `demo_preview_frame` inspection before rendering. |
@@ -60,7 +61,7 @@ AI Client (Cursor, Claude, Antigravity, VS Code, Windsurf)
         │
         │  MCP (stdio by default, or streamable-http / sse)
         ▼
-demo_studio_mcp.server (MCPServer — 20 tools, 2 prompts, 3 resources, /health)
+demo_studio_mcp.server (MCPServer — 23 tools, 3 prompts, 3 resources, /health)
         ├── ProjectStore (project_store.py, models.py)
         │     ├── Stores storyboard in <project>/project.json (atomic writes)
         │     ├── Copies external media into <project>/assets/
@@ -68,15 +69,16 @@ demo_studio_mcp.server (MCPServer — 20 tools, 2 prompts, 3 resources, /health)
         ├── Narration & Captions (tts_engine.py, subtitles.py)
         │     ├── Synthesizes audio (edge-tts / OpenAI / ElevenLabs) + word timings
         │     └── Restores punctuation, builds SRT/VTT cues & ASS karaoke/lower-third
-        ├── Scene Renderers
-        │     ├── flow_layout.py + flow_renderer.py -> Chromium + GSAP seekTo() -> MP4
-        │     ├── screenshot_animator.py -> Chromium + GSAP Ken Burns/spotlight -> MP4
+        ├── Scene Renderers & PPTX Exporter
+        │     ├── flow_layout.py + flow_renderer.py -> Chromium + GSAP seekTo() -> MP4 / PNG
+        │     ├── summary_slide.html.j2 + screenshot_animator.py -> Chromium + GSAP -> MP4 / PNG
         │     ├── web_recorder.py -> Playwright actions + cursor_overlay.js -> WebM
-        │     └── ffmpeg_composer.py -> video clip trim / speed / zoom
+        │     ├── ffmpeg_composer.py -> video clip trim / speed / zoom / tpad hold
+        │     └── pptx_exporter.py -> themed 16:9 PowerPoint (.pptx) with Speaker Notes
         └── JobManager + FFmpeg Composition (render_jobs.py, render_tools.py)
               ├── Renders/reuses cached scene clips in <project>/scenes/<hash>.mp4
               ├── Composes transitions, loudnorm/ducking & optional captions in scenes/_compose/<id>/
-              └── Writes final MP4 + SRT (+ optional VTT) to <project>/out/ and removes temp work dir
+              └── Writes final MP4 + SRT (+ optional VTT) to <project>/out/ and removes _compose/
 ```
 
 1. **Create & Populate:** Call `demo_create_project`, then add title, flow diagram, screenshot, web recording, or video clip scenes. Input assets are copied inside the project folder so renders stay self-contained.
@@ -107,14 +109,15 @@ demo-studio-mcp/
 │   ├── subtitles.py             # Word alignment, SRT/VTT generation, ASS burned captions
 │   ├── ffmpeg_composer.py       # FFmpeg filter graph builders (xfade, loudnorm, duck, captions)
 │   ├── render_jobs.py           # Background render job queue, state persistence, cancellation
-│   ├── render_tools.py          # Preview, render, status, cancel tools & final composition
+│   ├── render_tools.py          # Preview, render, status, cancel, and PPTX export tools
+│   ├── pptx_exporter.py         # Pure-Python 16:9 OOXML PowerPoint presentation builder
 │   ├── prompts_resources.py     # MCP resources (demo://*) and planning prompts
 │   ├── credential_store.py      # Optional API key storage in cache dir
 │   ├── binaries.py              # ffmpeg/ffprobe/Chromium discovery & stderr duration parsing
 │   └── templates/               # Jinja2 HTML/SVG templates, cursor overlay JS, vendored GSAP
 ├── examples/
 │   └── build_sample_demo.py     # End-to-end 1080p sample storyboard + cache-hit check
-├── tests/                       # 43 unittest tests (unit, stdio JSON-RPC, FFmpeg, Playwright visual)
+├── tests/                       # 49 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX)
 ├── pyproject.toml               # Hatchling build config + `demo-studio-mcp` console script + ruff T20
 ├── Dockerfile                   # Streamable HTTP container with FFmpeg + Chromium
 ├── mcpize.yaml                  # Hosted HTTP runtime config
@@ -213,7 +216,7 @@ All settings are optional — see [`.env.example`](.env.example).
 
 ---
 
-## 🧰 Complete Tool Reference (20 tools)
+## 🧰 Complete Tool Reference (23 tools)
 
 All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
@@ -234,11 +237,12 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 | `demo_get_project` | `project_id` | Returns settings, scene cache status table, and full project JSON. |
 | `demo_delete_project` | `project_id`, `confirm` | Dry-run preview unless `confirm=true`. |
 
-### Category 3: Title & Screenshot Scenes (2)
+### Category 3: Title, Summary & Screenshot Scenes (3)
 
 | Tool | Parameters | Description |
 |---|---|---|
 | `demo_add_title_scene` | `project_id`, `title`, `subtitle?`, `narration_script?`, `badge_text?`, `style`, `duration_sec?` | Appends an `intro`, `section`, or `outro` title card. |
+| `demo_add_summary_slide` | `project_id`, `title`, `bullets`, `subtitle?`, `badge_text?`, `layout`, `narration_script?`, `duration_sec?` | Appends an animated `list` or `cards` bullet slide (1–8 items) for both video renders and `.pptx` decks. |
 | `demo_add_screenshot_scene` | `project_id`, `image_path`, `narration_script?`, `zoom_target?`, `highlights?`, `callouts?`, `window_frame`, `ken_burns` | Copies image into `assets/` and adds browser/macOS chrome, spotlights, callouts, and Ken Burns motion. |
 
 ### Category 4: Flow Diagrams (2)
@@ -258,21 +262,23 @@ Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud
 | `demo_add_video_clip_scene` | `project_id`, `video_path`, `start_sec?`, `end_sec?`, `speed`, `narration_script?`, `mute_original_audio`, `zoom_regions?` | Imports `.mp4`/`.mov`/`.webm`/`.mkv`, trims, adjusts speed (`0.25`–`4`), and applies zoom regions. |
 | `demo_import_audio_or_transcript` | `project_id`, `scene_id?`, `audio_path?`, `transcript_path?` | Imports custom audio and/or SRT/VTT timings (preserving exact imported cue times). |
 
-### Category 6: Storyboard Editing (2)
+### Category 6: Storyboard Editing (3)
 
 | Tool | Parameters | Description |
 |---|---|---|
+| `demo_update_scene` | `project_id`, `scene_id`, `title?`, `subtitle?`, `narration_script?`, `duration_sec?` | Updates scene title, subtitle, narration (resetting cached timings), or duration. |
 | `demo_reorder_scenes` | `project_id`, `ordered_scene_ids` | Reorders every scene ID in the storyboard. |
 | `demo_delete_scene` | `project_id`, `scene_id`, `confirm` | Dry-run description unless `confirm=true`. |
 
-### Category 7: Preview & Render (4)
+### Category 7: Preview, Render & Presentation Export (5)
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?` | Renders one PNG frame at `timestamp_sec` and returns its path and dimensions. |
+| `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?` | Renders one PNG frame (`title`, `summary`, `flow`, or `screenshot`) at `timestamp_sec`. |
 | `demo_render_project` | `project_id`, `voice?`, `tts_provider`, `bg_music_path?`, `burn_subtitles`, `caption_style`, `transition_type`, `async_mode`, `write_vtt?`, `overwrite` | Renders storyboard (default: `burn_subtitles=false`, `transition_type="fade"`, `async_mode=true`). |
 | `demo_get_render_status` | `job_id` | Returns state, stage, progress percent, output paths, and `log_path`. |
 | `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
+| `demo_export_presentation` | `project_id`, `flow_mode`, `include_agenda`, `include_notes`, `render_visuals`, `output_path?` | Exports a themed 16:9 PowerPoint (`.pptx`) deck with `overview` or `step_by_step` flows, optional agenda slide, and Speaker Notes. |
 
 ---
 
@@ -281,6 +287,7 @@ Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud
 - **Prompts:**
   - `plan_demo_from_codebase(repo_path, audience, length_sec)` — guides an agent to map architecture and assemble a full storyboard.
   - `design_animated_flow(system_description)` — generates and validates a `FlowSpec` JSON object.
+  - `plan_presentation_from_demo(project_id, audience)` — organizes summary slides, speaker notes, and `.pptx` export for leadership/engineering presentations.
 - **Resources:**
   - `demo://projects` — JSON list of projects under `DEMO_STUDIO_HOME`.
   - `demo://project/{project_id}/storyboard` — Markdown scene table and narration scripts.
@@ -335,7 +342,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**43 tests**) covers models, project store/caching, flow layout, subtitle punctuation alignment & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, and Playwright visual/layout assertions.
+The test suite (**49 tests**) covers models, project store/caching, flow layout, subtitle punctuation alignment & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, and `.pptx` presentation export.
 
 ---
 

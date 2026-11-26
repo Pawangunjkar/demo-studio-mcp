@@ -14,7 +14,7 @@ from typing import Annotated
 from mcp_types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, TitleScene
+from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, SummaryScene, TitleScene
 from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
@@ -113,6 +113,86 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
             {"scene_id": scene.scene_id, "image_path": relative},
         )
 
+    @mcp.tool(structured_output=False)
+    def demo_add_summary_slide(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide headline.")],
+        bullets: Annotated[str, Field(description="JSON array of 1 to 8 bullet strings (or newline-separated lines).")],
+        subtitle: Annotated[str | None, Field(description="Optional subtitle below headline.")] = None,
+        badge_text: Annotated[str | None, Field(description="Small label above headline.")] = None,
+        layout: Annotated[str, Field(description="list or cards.")] = "list",
+        narration_script: Annotated[str | None, Field(description="Optional spoken script.")] = None,
+        duration_sec: Annotated[float | None, Field(description="Used only when there is no narration.")] = None,
+    ) -> str:
+        """
+        Append a structured summary/bullet slide for both video renders and PowerPoint decks.
+
+        Example:
+            demo_add_summary_slide(project_id="acme-api-3f9a1c", title="Key Takeaways", bullets='["Zero downtime","Sub-50ms p99"]')
+        """
+        if layout not in ("list", "cards"):
+            return fmt_err("layout must be list or cards", "pick one of those two layouts")
+        try:
+            items = _parse_bullets(bullets)
+            project = store.load(project_id)
+            scene = SummaryScene(
+                scene_id=store.new_scene_id(),
+                title=title,
+                subtitle=subtitle,
+                badge_text=badge_text,
+                bullets=items,
+                layout=layout,  # type: ignore[arg-type]
+                narration_script=narration_script,
+                narration_source="tts" if narration_script else "none",
+                requested_duration_sec=duration_sec,
+            )
+            project.scenes.append(scene)
+            store.save(project)
+        except Exception as exc:
+            return fmt_err(str(exc), "pass bullets as a JSON array of 1 to 8 strings")
+        return fmt_ok(
+            "Summary slide added",
+            [f"scene_id: {scene.scene_id}", f"bullets: {len(items)}", f"layout: {layout}"],
+            {"scene_id": scene.scene_id, "bullets": len(items)},
+        )
+
+    @mcp.tool(structured_output=False)
+    def demo_update_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        scene_id: Annotated[str, Field(description="Scene id to edit.")],
+        title: Annotated[str | None, Field(description="Optional new title.")] = None,
+        subtitle: Annotated[str | None, Field(description="Optional new subtitle (title/summary scenes).")] = None,
+        narration_script: Annotated[str | None, Field(description="Optional updated narration script.")] = None,
+        duration_sec: Annotated[float | None, Field(description="Optional requested duration (used when un-narrated).")] = None,
+    ) -> str:
+        """
+        Update title, subtitle, narration script, or duration on an existing scene.
+
+        Resets cached narration timings if narration_script changes so the next
+        render re-synthesizes and re-times the scene cleanly.
+        """
+        try:
+            project = store.load(project_id)
+            scene = next((item for item in project.scenes if item.scene_id == scene_id), None)
+            if scene is None:
+                return fmt_err(f"scene not found: {scene_id}", "call demo_get_project to list scene ids")
+            if title is not None:
+                scene.title = title
+            if subtitle is not None and hasattr(scene, "subtitle"):
+                scene.subtitle = subtitle
+            if narration_script is not None and narration_script != scene.narration_script:
+                scene.narration_script = narration_script or None
+                scene.narration_source = "tts" if scene.narration_script else "none"
+                scene.audio_path = None
+                scene.word_timings = []
+            if duration_sec is not None and hasattr(scene, "requested_duration_sec"):
+                scene.requested_duration_sec = duration_sec
+            scene.status = "pending"
+            store.save(project)
+        except Exception as exc:
+            return fmt_err(str(exc), "check project_id and scene_id")
+        return fmt_ok("Scene updated", [f"scene_id: {scene_id}", f"title: {scene.title}"], {"scene_id": scene_id})
+
     # ============================================================
     # CATEGORY 6: Storyboard Editing (2 tools)
     # ============================================================
@@ -181,8 +261,26 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
     from demo_studio_mcp import scene_tools as _self
     _self.demo_add_title_scene = demo_add_title_scene
     _self.demo_add_screenshot_scene = demo_add_screenshot_scene
+    _self.demo_add_summary_slide = demo_add_summary_slide
+    _self.demo_update_scene = demo_update_scene
     _self.demo_reorder_scenes = demo_reorder_scenes
     _self.demo_delete_scene = demo_delete_scene
+
+
+def _parse_bullets(raw: str) -> list[str]:
+    stripped = (raw or "").strip()
+    if not stripped:
+        raise ValueError("bullets must not be empty")
+    if stripped.startswith("["):
+        data = json.loads(stripped)
+        if not isinstance(data, list):
+            raise ValueError("bullets JSON must be a list of strings")
+        items = [str(item).strip() for item in data if str(item).strip()]
+    else:
+        items = [line.lstrip("-*• ").strip() for line in stripped.splitlines() if line.strip()]
+    if not items or len(items) > 8:
+        raise ValueError("bullets must contain between 1 and 8 non-empty items")
+    return items
 
 
 def PathName(path: str) -> str:

@@ -39,7 +39,7 @@ from demo_studio_mcp.scene_tools import register_scene_tools
 mcp = MCPServer(
     "demo-studio",
     title="Demo Studio",
-    version="1.0.3",
+    version="1.1.0",
     instructions=(
         "Demo Studio MCP Server — plan, animate, narrate and render software demo videos. "
         "Run demo_check_environment first. Create a project with demo_create_project, add scenes "
@@ -64,6 +64,8 @@ from demo_studio_mcp import scene_tools as _scene_tools
 
 demo_add_title_scene = _scene_tools.demo_add_title_scene
 demo_add_screenshot_scene = _scene_tools.demo_add_screenshot_scene
+demo_add_summary_slide = _scene_tools.demo_add_summary_slide
+demo_update_scene = _scene_tools.demo_update_scene
 demo_reorder_scenes = _scene_tools.demo_reorder_scenes
 demo_delete_scene = _scene_tools.demo_delete_scene
 demo_validate_flow_spec = _flow_tools.demo_validate_flow_spec
@@ -75,6 +77,7 @@ demo_preview_frame = _render_tools.demo_preview_frame
 demo_render_project = _render_tools.demo_render_project
 demo_get_render_status = _render_tools.demo_get_render_status
 demo_cancel_render = _render_tools.demo_cancel_render
+demo_export_presentation = _render_tools.demo_export_presentation
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)

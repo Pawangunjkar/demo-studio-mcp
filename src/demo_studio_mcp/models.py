@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDERER_VERSION = "4"
+RENDERER_VERSION = "5"
 
 THEMES: dict[str, dict[str, str]] = {
     "saas-dark": {
@@ -247,6 +247,15 @@ class TitleScene(SceneBase):
     requested_duration_sec: float | None = None
 
 
+class SummaryScene(SceneBase):
+    type: Literal["summary"] = "summary"
+    subtitle: str | None = None
+    badge_text: str | None = None
+    bullets: list[str] = Field(default_factory=list)
+    layout: Literal["list", "cards"] = "list"
+    requested_duration_sec: float | None = None
+
+
 class FlowScene(SceneBase):
     type: Literal["flow"] = "flow"
     flow_spec: FlowSpec
@@ -294,7 +303,7 @@ class WebRecordingScene(SceneBase):
 
 
 Scene = Annotated[
-    Union[TitleScene, FlowScene, ScreenshotScene, VideoClipScene, WebRecordingScene],
+    Union[TitleScene, SummaryScene, FlowScene, ScreenshotScene, VideoClipScene, WebRecordingScene],
     Field(discriminator="type"),
 ]
 
@@ -353,6 +362,7 @@ def parse_scene(data: dict[str, Any]) -> Scene:
     scene_type = data.get("type")
     model = {
         "title": TitleScene,
+        "summary": SummaryScene,
         "flow": FlowScene,
         "screenshot": ScreenshotScene,
         "video_clip": VideoClipScene,

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { {{ css }} }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden;
+    background: var(--bg); color: var(--text); font-family: {{ font }};
+  }
+  #stage {
+    width: 100%; height: 100%;
+    padding: {{ (height * 0.09)|round }}px {{ (width * 0.08)|round }}px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .header { margin-bottom: {{ (height * 0.045)|round }}px; }
+  .badge {
+    display: inline-block; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--accent); font-size: {{ (height * 0.022)|round }}px; font-weight: 700;
+    margin-bottom: {{ (height * 0.015)|round }}px;
+  }
+  h1 {
+    font-size: {{ (height * 0.056)|round }}px; margin: 0 0 {{ (height * 0.012)|round }}px;
+    line-height: 1.1;
+  }
+  .subtitle {
+    margin: 0; color: var(--muted); font-size: {{ (height * 0.028)|round }}px; line-height: 1.3;
+  }
+  .accent-bar {
+    width: {{ (width * 0.07)|round }}px; height: 5px; border-radius: 99px;
+    background: var(--primary); margin-top: {{ (height * 0.022)|round }}px;
+  }
+  .items {
+    display: {{ "grid" if layout == "cards" else "flex" }};
+    {% if layout == "cards" %}
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: {{ (height * 0.025)|round }}px {{ (width * 0.024)|round }}px;
+    {% else %}
+    flex-direction: column;
+    gap: {{ (height * 0.02)|round }}px;
+    {% endif %}
+  }
+  .item {
+    display: flex; align-items: flex-start; gap: {{ (width * 0.014)|round }}px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: {{ (height * 0.022)|round }}px {{ (width * 0.02)|round }}px;
+  }
+  .num {
+    flex: 0 0 auto;
+    width: {{ (height * 0.042)|round }}px; height: {{ (height * 0.042)|round }}px;
+    border-radius: 10px; background: var(--primary); color: var(--text);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: {{ (height * 0.022)|round }}px;
+  }
+  .text {
+    font-size: {{ (height * (0.025 if layout == "cards" else 0.027))|round }}px;
+    line-height: 1.35; color: var(--text);
+  }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div class="header">
+      {% if badge %}<div class="badge">{{ badge }}</div>{% endif %}
+      <h1>{{ title }}</h1>
+      {% if subtitle %}<p class="subtitle">{{ subtitle }}</p>{% endif %}
+      <div class="accent-bar"></div>
+    </div>
+    <div class="items">
+      {% for bullet in bullets %}
+      <div class="item">
+        <div class="num">{{ loop.index }}</div>
+        <div class="text">{{ bullet }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <script src="gsap.min.js"></script>
+  <script>
+    const DURATION = {{ duration }};
+    const master = gsap.timeline({paused: true});
+    master.from(".header", {opacity: 0, y: 14, duration: 0.45, ease: "power2.out"}, 0.1);
+    const items = document.querySelectorAll(".item");
+    const spread = Math.min(0.45, Math.max(0.18, (DURATION - 1.0) / Math.max(items.length, 1)));
+    items.forEach((el, idx) => {
+      master.from(el, {opacity: 0, y: 18, duration: 0.4, ease: "power2.out"}, 0.35 + idx * spread);
+    });
+    master.to({}, {duration: DURATION});
+    window.__ready = false;
+    window.seekTo = function(t) {
+      window.__ready = false;
+      master.pause(Math.max(0, t));
+      requestAnimationFrame(() => { window.__ready = true; });
+    };
+    document.fonts.ready.then(() => requestAnimationFrame(() => { window.__ready = true; }));
+  </script>
+</body>
+</html>

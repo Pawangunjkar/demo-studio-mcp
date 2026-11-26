@@ -33,9 +33,17 @@ from demo_studio_mcp.ffmpeg_composer import (
     scene_start_times,
     write_concat_list,
 )
-from demo_studio_mcp.flow_renderer import CaptureCancelled, capture_html_png, capture_html_to_mp4, render_flow_html, render_title_html
-from demo_studio_mcp.models import FlowScene, Project, RenderJob, ScreenshotScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
-from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, content_hash, fmt_err, fmt_ok
+from demo_studio_mcp.flow_renderer import (
+    CaptureCancelled,
+    capture_html_png,
+    capture_html_to_mp4,
+    render_flow_html,
+    render_summary_html,
+    render_title_html,
+)
+from demo_studio_mcp.models import FlowScene, Project, RenderJob, ScreenshotScene, SummaryScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
+from demo_studio_mcp.pptx_exporter import export_presentation
+from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, content_hash, data_root, fmt_err, fmt_ok, inside
 from demo_studio_mcp.screenshot_animator import render_screenshot_html
 from demo_studio_mcp.subtitles import (
     Cue,
@@ -84,8 +92,8 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         try:
             project = store.load(project_id)
             scene = _find(project, scene_id)
-            if scene.type not in ("title", "flow", "screenshot"):
-                return fmt_err("preview supports title, flow, and screenshot scenes", "pick one of those scene ids")
+            if scene.type not in ("title", "summary", "flow", "screenshot"):
+                return fmt_err("preview supports title, summary, flow, and screenshot scenes", "pick one of those scene ids")
             duration = plan_duration(project, scene)
             folder = store.folder_of(project) / "scenes" / scene.scene_id
             html = _html_for(project, scene, duration, folder, show_step_captions=not burn_subtitles)
@@ -233,11 +241,54 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             return fmt_err(f"job not found: {job_id}", "check the job id")
         return fmt_ok("Cancel requested", [f"job_id: {job_id}", f"state: {job.state}"])
 
+    @mcp.tool(structured_output=False)
+    def demo_export_presentation(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        flow_mode: Annotated[str, Field(description="overview (1 full diagram slide) or step_by_step (overview + per-step slides).")] = "overview",
+        include_agenda: Annotated[bool, Field(description="Insert an agenda summary slide after the intro card.")] = True,
+        include_notes: Annotated[bool, Field(description="Write each scene's narration_script into PowerPoint speaker notes.")] = True,
+        render_visuals: Annotated[bool, Field(description="Render high-res flow and screenshot PNGs via Chromium when available.")] = True,
+        output_path: Annotated[str | None, Field(description="Optional .pptx path inside the project folder or DEMO_STUDIO_HOME.")] = None,
+    ) -> str:
+        """
+        Export the project storyboard as a themed 16:9 PowerPoint (.pptx) presentation.
+
+        Turns title, summary, flow diagram, screenshot, and recording/video scenes
+        into slides with optional speaker notes and an auto-generated agenda slide.
+        """
+        if flow_mode not in ("overview", "step_by_step"):
+            return fmt_err("flow_mode must be overview or step_by_step", "pick one of those two modes")
+        try:
+            project = store.load(project_id)
+            slug = project.project_id.split("-")[0] or "demo"
+            if output_path:
+                dest = Path(output_path).expanduser().resolve()
+                if not (inside(dest, store.folder_of(project)) or inside(dest, data_root())):
+                    return fmt_err("output_path must stay inside the project folder or DEMO_STUDIO_HOME", "omit output_path to write into out/")
+            else:
+                dest = Path(project.folder) / "out" / f"{slug}-presentation.pptx"
+            result = export_presentation(
+                project,
+                dest,
+                flow_mode=flow_mode,  # type: ignore[arg-type]
+                include_agenda=include_agenda,
+                include_notes=include_notes,
+                render_visuals=render_visuals,
+            )
+        except Exception as exc:
+            return fmt_err(str(exc), "check project_id and ensure the project has at least one scene")
+        return fmt_ok(
+            "Presentation exported",
+            [f"pptx: {result['pptx']}", f"slides: {result['slide_count']}", f"media: {result['media_count']}"],
+            result,
+        )
+
     from demo_studio_mcp import render_tools as _self
     _self.demo_preview_frame = demo_preview_frame
     _self.demo_render_project = demo_render_project
     _self.demo_get_render_status = demo_get_render_status
     _self.demo_cancel_render = demo_cancel_render
+    _self.demo_export_presentation = demo_export_presentation
 
 
 def _job_from_options(project_id: str, options: dict) -> RenderJob:
@@ -359,7 +410,7 @@ def _render_scene(project, scene, dest: Path, voice: str, cancel, progress, show
     log = folder / "ffmpeg.log"
     width, height = project.settings.resolution
     fps = project.settings.fps
-    if isinstance(scene, (TitleScene, FlowScene, ScreenshotScene)):
+    if isinstance(scene, (TitleScene, SummaryScene, FlowScene, ScreenshotScene)):
         html = _html_for(project, scene, duration, folder, show_step_captions=show_step_captions)
         silent = folder / "silent.mp4"
         capture_html_to_mp4(
@@ -387,6 +438,8 @@ def _render_scene(project, scene, dest: Path, voice: str, cancel, progress, show
 def _html_for(project, scene, duration: float, folder: Path, show_step_captions: bool = True) -> Path:
     if isinstance(scene, TitleScene):
         return render_title_html(project, scene, duration, folder)
+    if isinstance(scene, SummaryScene):
+        return render_summary_html(project, scene, duration, folder)
     if isinstance(scene, FlowScene):
         return render_flow_html(project, scene, duration, folder, show_step_captions=show_step_captions)
     if isinstance(scene, ScreenshotScene):
@@ -406,6 +459,7 @@ def _render_video(project, scene: VideoClipScene, dest: Path, duration: float, l
         scene.end_sec,
         scene.mute_original_audio,
         [region.model_dump() for region in scene.zoom_regions],
+        min_duration=duration,
     )
     graph = Path(project.folder) / "scenes" / scene.scene_id / "clip_filter.txt"
     graph.parent.mkdir(parents=True, exist_ok=True)
@@ -437,7 +491,9 @@ def _render_web(project, scene: WebRecordingScene, dest: Path, duration: float, 
         "-i",
         str(source),
         "-vf",
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p",
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p,tpad=stop_mode=clone:stop_duration={duration:.3f}",
+        "-t",
+        f"{duration:.3f}",
         "-an",
         "-c:v",
         "libx264",
@@ -504,11 +560,16 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
     total = output_duration(durations, transition, gap)
     out = Path(project.folder) / "out"
     out.mkdir(parents=True, exist_ok=True)
-    render_id = hashlib.sha256(f"{job.job_id}|{voice}|{transition}".encode()).hexdigest()[:8]
+    render_id = hashlib.sha256(
+        f"{project.project_id}|{voice}|{transition}|{job.burn_subtitles}|{job.caption_style}".encode()
+    ).hexdigest()[:8]
     slug = project.project_id.split("-")[0] or "demo"
     final_mp4 = out / f"{slug}-{render_id}.mp4"
     if final_mp4.exists() and not job.overwrite:
-        render_id = hashlib.sha256(f"{render_id}-extra".encode()).hexdigest()[:8]
+        suffix = 2
+        while (out / f"{slug}-{render_id}-{suffix}.mp4").exists():
+            suffix += 1
+        render_id = f"{render_id}-{suffix}"
         final_mp4 = out / f"{slug}-{render_id}.mp4"
     work = Path(project.folder) / "scenes" / "_compose" / render_id
     work.mkdir(parents=True, exist_ok=True)
@@ -588,6 +649,10 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
     except Exception as exc:
         raise ComposeFailed(str(exc), work) from exc
     _remove_tree(work)
+    try:
+        work.parent.rmdir()
+    except OSError:
+        pass
     job.log_path = str(Path(project.folder) / "scenes" / "render.log")
     return {"mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None, "cached": 0, "rendered": 0}
 

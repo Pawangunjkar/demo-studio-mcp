@@ -102,6 +102,7 @@ def build_video_clip_filter(
     end_sec: float | None,
     mute: bool,
     zoom_regions: list[dict],
+    min_duration: float | None = None,
 ) -> str:
     filters = [f"trim=start={start_sec}:end={end_sec if end_sec is not None else 86400}", "setpts=PTS-STARTPTS"]
     for region in zoom_regions:
@@ -122,6 +123,8 @@ def build_video_clip_filter(
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p"
     )
+    if min_duration and min_duration > 0:
+        filters.append(f"tpad=stop_mode=clone:stop_duration={min_duration:.3f}")
     video = "[0:v]" + ",".join(filters) + "[vout]"
     if mute:
         return video

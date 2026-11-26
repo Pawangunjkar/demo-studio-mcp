@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-11-26
+
+### Added
+
+- `demo_export_presentation` (`pptx_exporter.py`) to export themed 16:9 PowerPoint (`.pptx`) decks directly from storyboards in pure Python (no native XML extensions), supporting `overview` and `step_by_step` flow slides, auto-generated agenda slides, screenshot/video poster embeds, vector fallback shapes, and Speaker Notes from `narration_script`.
+- `demo_add_summary_slide` (`SummaryScene` + `templates/summary_slide.html.j2`) for animated `list` or `cards` bullet slides across both video renders and PowerPoint decks.
+- `demo_update_scene` to edit existing scene titles, subtitles, narration scripts, and durations without rebuilding the storyboard.
+- `plan_presentation_from_demo` MCP prompt.
+
+### Fixed
+
+- Web recordings and trimmed video clips shorter than narration now hold their final frame cleanly with FFmpeg `tpad=stop_mode=clone` instead of ending video early.
+- `demo_render_project(..., overwrite=True)` uses a deterministic `render_id` for the project and render options, replacing existing deliverables in `out/` instead of creating duplicate files.
+- Empty `scenes/_compose/` parent folders are removed after successful composition cleanup.
+
 ## [1.0.3] - 2026-11-25
 
 ### Fixed

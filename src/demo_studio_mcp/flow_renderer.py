@@ -20,7 +20,7 @@ from markupsafe import Markup
 from demo_studio_mcp.binaries import ffmpeg_timeout, resolve_ffmpeg
 from demo_studio_mcp.ffmpeg_composer import require_ffmpeg
 from demo_studio_mcp.flow_layout import layout_flow
-from demo_studio_mcp.models import FlowScene, Project, TitleScene, theme_css
+from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, theme_css
 from demo_studio_mcp.subtitles import sentence_start_times, step_time
 
 ROOT = Path(__file__).resolve().parent
@@ -47,6 +47,24 @@ def render_title_html(project: Project, scene: TitleScene, duration: float, fold
         subtitle=scene.subtitle or "",
         badge=scene.badge_text or scene.style,
         style=scene.style,
+        duration=duration,
+    )
+    return _write_html(folder, html)
+
+
+def render_summary_html(project: Project, scene: SummaryScene, duration: float, folder: Path) -> Path:
+    settings = project.settings
+    css = _css(settings.theme, settings.brand)
+    html = ENV.get_template("summary_slide.html.j2").render(
+        css=Markup(css),
+        width=settings.resolution[0],
+        height=settings.resolution[1],
+        font=settings.font_family,
+        title=scene.title,
+        subtitle=scene.subtitle or "",
+        badge=scene.badge_text or "SUMMARY",
+        bullets=scene.bullets,
+        layout=scene.layout,
         duration=duration,
     )
     return _write_html(folder, html)

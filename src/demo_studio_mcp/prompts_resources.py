@@ -124,3 +124,18 @@ Call demo_validate_flow_spec before demo_add_flow_diagram_scene.
 Example:
 {json.dumps(example, indent=2)}
 """
+
+    @mcp.prompt()
+    def plan_presentation_from_demo(project_id: str = "", audience: str = "engineering leadership") -> str:
+        """Turn a storyboard into a professional PowerPoint summary deck with demo_export_presentation."""
+        return f"""You are building an executive/technical PowerPoint summary deck from a Demo Studio project.
+
+Project: {project_id or "(call demo_list_projects to pick the project_id)"}
+Audience: {audience}
+
+Steps:
+1. Inspect the storyboard using demo_get_project(project_id).
+2. Add or refine concise takeaway slides with demo_add_summary_slide(project_id, title, bullets, layout="cards") so key architecture decisions, metrics, or next steps stand out cleanly.
+3. Ensure each scene has clear, presentation-ready narration_script text (exported into PowerPoint Speaker Notes). Use demo_update_scene to tighten notes if needed.
+4. Export the .pptx deck with demo_export_presentation(project_id, flow_mode="overview", include_agenda=True, include_notes=True) — or flow_mode="step_by_step" when presenting each flow transition on its own slide.
+"""
