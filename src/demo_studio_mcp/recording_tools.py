@@ -19,7 +19,7 @@ from pydantic import Field, ValidationError
 
 from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS
 from demo_studio_mcp.models import VideoClipScene, WebAction, WebRecordingScene, ZoomRegion
-from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
+from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok, insert_scene
 from demo_studio_mcp.subtitles import cues_from_transcript
 from demo_studio_mcp.web_recorder import RecordingError, record_walkthrough, url_allowed
 
@@ -41,6 +41,7 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
         actions: Annotated[str, Field(description="JSON array of goto, click, fill, press, scroll, hover, wait, wait_for.")],
         viewport: Annotated[str | None, Field(description="JSON {width,height}. Default 1280x720.")] = None,
         narration_script: Annotated[str | None, Field(description="Optional spoken script.")] = None,
+        insert_at: Annotated[int | None, Field(description="Storyboard position, 0 = first. Omit to append.")] = None,
     ) -> str:
         """
         Record a scripted browser walkthrough and append it as a scene.
@@ -73,7 +74,7 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
         try:
             video = record_walkthrough(url, parsed, (width, height), work)
         except RecordingError as exc:
-            scene = _save_web(store, project, url, parsed, (width, height), narration_script, exc.video, error=str(exc))
+            scene = _save_web(store, project, url, parsed, (width, height), narration_script, exc.video, error=str(exc), insert_at=insert_at)
             return fmt_err(
                 f"action {exc.index} failed ({exc.selector}): {exc}",
                 "fix that action and record again. The partial video was kept."
@@ -81,7 +82,7 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
             )
         except Exception as exc:
             return fmt_err(str(exc), "check the url and that Chromium is installed")
-        scene = _save_web(store, project, url, parsed, (width, height), narration_script, video, error=None)
+        scene = _save_web(store, project, url, parsed, (width, height), narration_script, video, error=None, insert_at=insert_at)
         return fmt_ok("Web clip recorded", [f"scene_id: {scene.scene_id}", f"video: {scene.recording_path}"], {"scene_id": scene.scene_id})
 
     @mcp.tool(structured_output=False)
@@ -100,6 +101,8 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
         speed_mode: Annotated[str, Field(description="fixed uses speed; fit retimes the clip (0.25x-4x) to last as long as its narration.")] = "fixed",
         insert_at: Annotated[int | None, Field(description="Storyboard position, 0 = first. Omit to append.")] = None,
         transcript_path: Annotated[str | None, Field(description="Optional SRT/VTT of the clip's own speech, for subtitles.")] = None,
+        original_audio_volume: Annotated[float, Field(description="Level of the clip's own sound when it is kept, 0 to 2 (e.g. 0.55 for a music intro).")] = 1.0,
+        audio_fade_out_sec: Annotated[float, Field(description="Fade the clip's own sound out over the last seconds of the scene, 0 to 5.")] = 0.0,
     ) -> str:
         """
         Add an existing screen recording or finished video as a scene.
@@ -144,6 +147,8 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
                 speed=speed,
                 speed_mode=speed_mode,  # type: ignore[arg-type]
                 mute_original_audio=mute_original_audio,
+                original_audio_volume=original_audio_volume,
+                audio_fade_out_sec=audio_fade_out_sec,
                 zoom_regions=regions,
                 narration_script=narration_script,
                 narration_source="imported" if text_rel else ("tts" if narration_script else "none"),
@@ -208,7 +213,7 @@ def register_recording_tools(mcp, store: ProjectStore) -> None:
     _self.demo_import_audio_or_transcript = demo_import_audio_or_transcript
 
 
-def _save_web(store, project, url, actions, viewport, narration, video: Path | None, error: str | None):
+def _save_web(store, project, url, actions, viewport, narration, video: Path | None, error: str | None, insert_at: int | None = None):
     if video is None or not video.is_file():
         return None
     assets = store.folder_of(project) / "assets"
@@ -229,6 +234,6 @@ def _save_web(store, project, url, actions, viewport, narration, video: Path | N
         status="error" if error else "pending",
         error=error,
     )
-    project.scenes.append(scene)
+    insert_scene(project, scene, insert_at)
     store.save(project)
     return scene

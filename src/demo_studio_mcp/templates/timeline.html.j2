@@ -1,0 +1,83 @@
+{% extends "_slide_base.html.j2" %}
+{% set cw = d.card[0] %}{% set ch = d.card[1] %}
+{% block style %}
+  #tl { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; overflow: visible; }
+  #base { stroke: var(--text); stroke-opacity: 0.28; stroke-width: 4; stroke-dasharray: 14 10; stroke-linecap: round; }
+  .ms { width: {{ cw }}px; height: {{ ch }}px; }
+  .ms .in { position: absolute; left: 24px; right: 22px; top: 24px; bottom: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; overflow: hidden; }
+  .ms .stp { height: 34px; font-size: 15px; padding: 0 14px; flex: none; }
+  .ms .t { font-size: 30px; line-height: 1.22; margin-top: 4px; }
+  .ms .x { font-size: 20px; font-weight: 500; line-height: 1.3; color: var(--muted); }
+  #today { position: absolute; transform: translateX(-50%); height: 36px; font-size: 17px; padding: 0 16px; --c: var(--text); }
+  #tick { position: absolute; width: 2px; height: 44px; margin-left: -1px; background: var(--text); }
+{% endblock %}
+{% block stage %}
+  <svg id="tl">
+    <defs>
+      <linearGradient id="fillg" gradientUnits="userSpaceOnUse" x1="{{ d.left }}" x2="{{ d.today.x if d.today else d.right }}" y1="0" y2="0"><stop offset="0" style="stop-color: var(--success)"/><stop offset="1" style="stop-color: var(--accent)"/></linearGradient>
+      <filter id="soft" filterUnits="userSpaceOnUse" x="0" y="{{ d.line_y - 40 }}" width="1920" height="80"><feGaussianBlur stdDeviation="6"/></filter>
+    </defs>
+    <line id="base" x1="{{ d.left }}" y1="{{ d.line_y }}" x2="{{ d.left }}" y2="{{ d.line_y }}"/>
+    <line id="fillglow" x1="{{ d.left }}" y1="{{ d.line_y }}" x2="{{ d.left }}" y2="{{ d.line_y }}" stroke="url(#fillg)" stroke-width="12" stroke-opacity="0.45" filter="url(#soft)"/>
+    <line id="fill" x1="{{ d.left }}" y1="{{ d.line_y }}" x2="{{ d.left }}" y2="{{ d.line_y }}" stroke="url(#fillg)" stroke-width="6" stroke-linecap="round"/>
+    {% for m in d.milestones %}
+    {% set y0 = d.line_y - 16 if m.above else d.line_y + 16 %}
+    {% set y1 = m.card_y + ch if m.above else m.card_y %}
+    <line id="cn{{ loop.index0 }}" x1="{{ m.x }}" y1="{{ y0 }}" x2="{{ m.x }}" y2="{{ y0 }}" data-y1="{{ y1 }}" style="stroke: {{ m.color }}; stroke-width: 3; stroke-opacity: 0.7"/>
+    <circle id="pr{{ loop.index0 }}" cx="{{ m.x }}" cy="{{ d.line_y }}" r="14" style="fill: none; stroke: {{ m.color }}; stroke-width: 3; opacity: 0"/>
+    <circle id="dt{{ loop.index0 }}" cx="{{ m.x }}" cy="{{ d.line_y }}" r="11" style="fill: var(--bg); stroke: var(--muted); stroke-width: 3"/>
+    {% endfor %}
+  </svg>
+  <div class="gdot" id="head" style="--c: var(--accent); top: {{ d.line_y }}px; opacity: 0"></div>
+  {% for m in d.milestones %}
+  <div class="card ms" id="ms{{ loop.index0 }}" data-name="{{ m.title }}" data-in="{{ m.t }}" data-d="0.6" data-dy="{{ -20 if m.above else 20 }}"
+       style="left: {{ m.card_x }}px; top: {{ m.card_y }}px; --c: {{ m.color }}">
+    <div class="glow"></div>
+    <div class="bar"></div>
+    <div class="in">
+      {% if m.status %}<div class="pill filled stp hf">{{ m.status }}</div>{% endif %}
+      <div class="t hf">{{ m.title }}</div>
+      {% if m.text %}<div class="x">{{ m.text }}</div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% if d.today %}
+  <div class="pill filled hf" id="today" style="left: {{ d.today.x }}px; top: {{ d.line_y - 58 }}px; opacity: 0">{{ d.today.label }}</div>
+  <div id="tick" style="left: {{ d.today.x }}px; top: {{ d.line_y - 22 }}px; opacity: 0"></div>
+  {% endif %}
+{% endblock %}
+{% block script %}
+    UPDATERS.push((t) => {
+      $("#base").setAttribute("x2", lerp(DATA.left, DATA.right, prog(t, 0.3, 0.9)).toFixed(1));
+      let head = DATA.left;
+      DATA.fill.forEach((f) => { if (t >= f[0]) head = lerp(f[1], f[2], prog(t, f[0], f[3])); });
+      ["#fill", "#fillglow"].forEach((id) => $(id).setAttribute("x2", head.toFixed(1)));
+      $("#head").style.left = head.toFixed(1) + "px";
+      $("#head").style.opacity = head > DATA.left + 1 ? "1" : "0";
+      if (DATA.today) {
+        const a = prog(t, DATA.today.t, 0.5).toFixed(3);
+        $("#today").style.opacity = a;
+        $("#tick").style.opacity = (0.8 * a).toFixed(3);
+      }
+      DATA.milestones.forEach((m, i) => {
+        const a = prog(t, m.t, 0.5);
+        const dot = $("#dt" + i);
+        dot.style.stroke = a > 0.01 ? m.color : "var(--muted)";
+        dot.style.fill = a > 0.5 ? m.color : "var(--bg)";
+        dot.setAttribute("r", (11 + 3 * a).toFixed(2));
+        const cn = $("#cn" + i);
+        const y0 = +cn.getAttribute("y1"), y1 = +cn.dataset.y1;
+        cn.setAttribute("y2", lerp(y0, y1, prog(t, m.t, 0.4)).toFixed(1));
+        const ring = $("#pr" + i);
+        if (t >= m.t && t < m.until) {
+          const u = ((t - m.t) % 1.2) / 1.2;
+          ring.setAttribute("r", (14 + 26 * u).toFixed(2));
+          ring.style.opacity = (0.8 * (1 - u)).toFixed(3);
+        } else {
+          ring.style.opacity = "0";
+        }
+        const lit = t < m.until ? prog(t, m.t + 0.2, 0.5) : 1 - prog(t, m.until, 0.4);
+        $(".glow", $("#ms" + i)).style.opacity = lit.toFixed(3);
+      });
+    });
+{% endblock %}

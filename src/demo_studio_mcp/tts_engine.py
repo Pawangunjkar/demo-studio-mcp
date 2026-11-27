@@ -60,7 +60,7 @@ def is_ssl_error(exc: BaseException) -> bool:
 class TTSProvider(Protocol):
     name: str
 
-    async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]: ...
+    async def synthesize(self, text: str, voice: str, out_path: Path, prosody: dict | None = None) -> list[WordTiming]: ...
 
 
 class EdgeTTSProvider:
@@ -68,11 +68,12 @@ class EdgeTTSProvider:
 
     name = "edge"
 
-    async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]:
+    async def synthesize(self, text: str, voice: str, out_path: Path, prosody: dict | None = None) -> list[WordTiming]:
         import edge_tts
 
         use_os_trust_for_edge_tts()
-        communicate = edge_tts.Communicate(text, voice or "en-US-AriaNeural", boundary="WordBoundary")
+        extra = {key: value for key, value in (prosody or {}).items() if key in ("rate", "pitch", "volume") and value}
+        communicate = edge_tts.Communicate(text, voice or "en-US-AriaNeural", boundary="WordBoundary", **extra)
         words: list[WordTiming] = []
         out_path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -101,8 +102,11 @@ class OpenAITTSProvider:
     def __init__(self, api_key: str):
         self._api_key = api_key
 
-    async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]:
+    async def synthesize(self, text: str, voice: str, out_path: Path, prosody: dict | None = None) -> list[WordTiming]:
         payload = {"model": "tts-1", "voice": voice or "alloy", "input": text}
+        rate = (prosody or {}).get("rate")
+        if rate and rate != "+0%":
+            payload["speed"] = round(min(4.0, max(0.25, 1 + int(rate.rstrip("%")) / 100)), 3)
         try:
             async with httpx.AsyncClient(timeout=120, verify=os_trust_ssl_context()) as client:
                 response = await client.post(
@@ -128,7 +132,7 @@ class ElevenLabsProvider:
     def __init__(self, api_key: str):
         self._api_key = api_key
 
-    async def synthesize(self, text: str, voice: str, out_path: Path) -> list[WordTiming]:
+    async def synthesize(self, text: str, voice: str, out_path: Path, prosody: dict | None = None) -> list[WordTiming]:
         voice_id = voice or "21m00Tcm4TlvDq8ikWAM"
         try:
             async with httpx.AsyncClient(timeout=120, verify=os_trust_ssl_context()) as client:
@@ -198,5 +202,11 @@ def scene_duration(settings: Settings, audio_sec: float, last_step_sec: float = 
     return max(settings.min_scene_duration_sec, padded, last_step_sec)
 
 
-def synthesize_to_file(provider: TTSProvider, text: str, voice: str, out_path: Path) -> list[WordTiming]:
+DEFAULT_PROSODY = {"rate": "+0%", "pitch": "+0Hz", "volume": "+0%"}
+
+
+def synthesize_to_file(provider: TTSProvider, text: str, voice: str, out_path: Path, prosody: dict | None = None) -> list[WordTiming]:
+    """prosody holds edge-tts style rate, pitch and volume; it is only passed when it differs from the defaults."""
+    if prosody and {key: prosody.get(key, value) for key, value in DEFAULT_PROSODY.items()} != DEFAULT_PROSODY:
+        return asyncio.run(provider.synthesize(text, voice, out_path, prosody=prosody))  # type: ignore[call-arg]
     return asyncio.run(provider.synthesize(text, voice, out_path))

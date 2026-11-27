@@ -1,0 +1,384 @@
+"""
+Tests for the slide templates, the per-line narration clock, storyboards,
+draft renders, timeline.json, and the review tools.
+
+Author: Pawan Gunjkar (pawangunjkar@gmail.com)
+
+Page captures are skipped when Chromium is missing; nothing calls a real TTS service.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from array import array
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+_TMP = tempfile.mkdtemp(prefix="demo-studio-slides-")
+os.environ["DEMO_STUDIO_HOME"] = _TMP
+os.environ["DEMO_STUDIO_CACHE_DIR"] = str(Path(_TMP) / "creds")
+
+from pydantic import ValidationError  # noqa: E402
+
+from demo_studio_mcp import narration, render_tools, review_tools, server  # noqa: E402
+from demo_studio_mcp.binaries import chromium_executable, resolve_ffmpeg  # noqa: E402
+from demo_studio_mcp.flow_renderer import capture_html_png, render_slide_html  # noqa: E402
+from demo_studio_mcp.models import StepAt, WordTiming, parse_scene  # noqa: E402
+from demo_studio_mcp.slides import scene_underlay  # noqa: E402
+
+_STORE = server._store
+
+
+def _json_block(text: str) -> dict:
+    start = text.find("```json")
+    body = text[start + len("```json") : text.find("```", start + 3)]
+    return json.loads(body)
+
+
+def _project(name: str, resolution: str = "1280x720") -> str:
+    """resolution is 1280x720 or 1920x1080 (16:9)."""
+    created = server.demo_create_project(name=name, resolution=resolution)
+    return _json_block(created)["project_id"]
+
+
+def _video(path: Path, seconds: float = 4, size: str = "640x360") -> Path:
+    cmd = [resolve_ffmpeg(), "-y", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30:duration={seconds}", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)]
+    subprocess.run(cmd, check=True, capture_output=True)
+    return path
+
+
+STORY = {
+    "type": "story", "title": "How it works", "subtitle": "One question in, one answer out",
+    "cards": [
+        {"id": "cust", "title": "Customer", "icon": "user", "color": "accent"},
+        {"id": "core", "title": "Cognitive Core", "icon": "spark", "color": "primary", "items": [{"text": "Billing Care Agent"}, {"text": "Sales Agent"}]},
+        {"id": "ces", "title": "CES Classic", "icon": "layers", "color": "warning", "badge": {"text": "CORE UNCHANGED", "icon": "lock", "color": "success"}},
+    ],
+    "links": [{"id": "l1", "from": "cust", "to": "core"}, {"id": "l2", "from": "core", "to": "ces"}],
+    "bubbles": [{"id": "q", "text": "Has my bill gone up?", "card": "cust", "color": "accent"}],
+    "counters": [{"id": "calls", "template": "{n} calls", "final_text": "7-8 calls", "link": "l2"}],
+    "banner": [{"text": "One question", "color": "accent"}, {"text": "One answer", "color": "success"}],
+    "steps": [
+        {"at": {"sentence": 0}, "focus": ["cust"], "show": ["q"], "send": [{"link": "l1"}]},
+        {"at": {"sentence": 1}, "focus": ["core", "ces"], "send": [{"link": "l2", "count": 4, "counter": "calls"}]},
+    ],
+    "narration_lines": ["A customer asks a question.", "The agent fetches what it needs from Classic."],
+}
+TIMELINE = {
+    "type": "timeline", "title": "Where we are", "today": 1.5,
+    "milestones": [
+        {"title": "Billing Care", "status": "ADOPTED", "text": "Live", "at": {"sentence": 0}},
+        {"title": "Sales", "status": "ADOPTED", "text": "Live", "at": {"sentence": 0, "frac": 0.5}},
+        {"title": "Customer 360", "status": "PILOT", "text": "In build", "at": {"sentence": 1}},
+    ],
+    "narration_lines": ["Billing Care and Sales are adopted.", "Customer 360 is in pilot."],
+}
+PROCESS = {
+    "type": "process_kpi", "title": "Built for speed",
+    "steps": [{"title": "Classic service", "icon": "server"}, {"title": "AI code generation", "icon": "spark", "highlight": True}, {"title": "Production API", "icon": "check"}],
+    "stats": [{"value": "1 week", "label": "per API", "color": "warning"}, {"value": "1 month", "label": "per agent", "blocks": 5, "blocks_optional": 1, "block_label": "API"}],
+    "footnote": "ESTIMATE",
+    "narration_lines": ["We built it for speed.", "One week per API."],
+}
+HERO = {
+    "type": "hero", "title": "AI Agents", "title_line2": "for CES Classic", "kicker": "AMDOCS", "subtitle": "Connected to Classic",
+    "chips": [{"text": "Billing Care", "color": "primary"}], "badge": {"text": "NO CHANGE TO THE CORE", "icon": "lock", "color": "success"},
+    "narration_lines": ["Our Classic customers are asking for AI.", "Today, we have an answer."],
+}
+
+
+class FakeTTS:
+    """Writes 0.3 s silence, a tone whose length follows the word count, then 0.4 s silence; reports one word timing per word."""
+
+    name = "fake"
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def synthesize(self, text, voice, out_path, prosody=None):
+        self.calls.append(text)
+        words = text.split()
+        speech = 0.25 * len(words)
+        rate = 24000
+        samples = array("h", [0] * int(0.3 * rate))
+        samples += array("h", [int(8000 * math.sin(2 * math.pi * 440 * n / rate)) for n in range(int(speech * rate))])
+        samples += array("h", [0] * int(0.4 * rate))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(out_path), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(samples.tobytes())
+        return [WordTiming(text=word, start_sec=0.3 + index * 0.25, end_sec=0.3 + (index + 1) * 0.25) for index, word in enumerate(words)]
+
+
+class NarrationClockTests(unittest.TestCase):
+    def test_pronunciations_replace_whole_words_only(self):
+        mapping = {"CES": "C E S", "SQL": "sequel"}
+        self.assertEqual(narration.apply_pronunciations("CES runs SQL, not CESAR.", mapping), "C E S runs sequel, not CESAR.")
+        self.assertEqual(narration.apply_pronunciations("unchanged", {}), "unchanged")
+
+    def test_trim_silence_keeps_a_small_pad(self):
+        rate = narration.SAMPLE_RATE
+        quiet, loud = [0] * (rate // 2 * 2), [5000, 5000] * (rate // 4)
+        trimmed, cut = narration.trim_silence(array("h", quiet + loud + quiet))
+        self.assertAlmostEqual(cut, 0.5 - narration.TRIM_PAD_SEC, places=2)
+        self.assertAlmostEqual(len(trimmed) / 2 / rate, 0.25 + 2 * narration.TRIM_PAD_SEC, places=2)
+        silent, cut = narration.trim_silence(array("h", quiet))
+        self.assertEqual(cut, 0.0)
+        self.assertEqual(len(silent), len(quiet))
+
+    def test_layout_and_anchors(self):
+        starts = narration.layout_lines([1.0, 2.0, 0.5], lead=0.8, gap=0.4)
+        self.assertEqual(starts, [0.8, 2.2, 4.6])
+        durations = [1.0, 2.0, 0.5]
+        self.assertEqual(narration.anchor_time(StepAt(sentence=1, frac=0.5), starts, durations, 10), 3.2)
+        self.assertEqual(narration.anchor_time(StepAt(time_sec=2.5), starts, durations, 10), 2.5)
+        self.assertEqual(narration.anchor_time(StepAt(sentence=0, offset_sec=-2), starts, durations, 10), 0.0, "clamped at the scene start")
+        self.assertEqual(narration.anchor_time(StepAt(sentence=9), starts, durations, 10), 5.6, "past the last line")
+        self.assertEqual(narration.anchor_time(None, starts, durations, 10, default=1.0), 1.0)
+
+    def test_lines_mode_synthesizes_each_line_once(self):
+        project_id = _project("Lines")
+        server.demo_update_project_settings(project_id=project_id, narration_mode="lines", line_gap_sec=0.5, pronunciations='{"CES": "C E S"}')
+        project = _STORE.load(project_id)
+        scene = parse_scene({"scene_id": _STORE.new_scene_id(), **STORY, "lead_sec": 1.0})
+        scene.narration_source = "tts"
+        project.scenes.append(scene)
+        self.assertTrue(narration.uses_lines(project, scene))
+        provider = FakeTTS()
+        narration.prepare_lines(project, scene, provider, None, "fake")
+        self.assertEqual(len(provider.calls), 2)
+        self.assertEqual(scene.line_starts[0], 1.0)
+        first = scene.line_durations[0]
+        self.assertAlmostEqual(first, 0.25 * 5 + 2 * narration.TRIM_PAD_SEC, delta=0.03, msg="leading and trailing silence are trimmed")
+        self.assertAlmostEqual(scene.line_starts[1], 1.0 + first + 0.5, places=2)
+        self.assertTrue((Path(project.folder) / scene.audio_path).is_file())
+        self.assertLess(scene.word_timings[0].start_sec, 1.0 + 0.1, "word times follow the trimmed audio")
+        narration.prepare_lines(project, scene, provider, None, "fake")
+        self.assertEqual(len(provider.calls), 2, "the second run reuses the line cache")
+        scene.narration_lines = ["Built on CES Classic."]
+        narration.prepare_lines(project, scene, provider, None, "fake")
+        self.assertEqual(provider.calls[-1], "Built on C E S Classic.", "pronunciations are applied before TTS")
+
+
+class SlideModelTests(unittest.TestCase):
+    def test_every_template_parses(self):
+        for spec in (STORY, TIMELINE, PROCESS, HERO):
+            scene = parse_scene({"scene_id": "scn_test0001", **spec})
+            self.assertEqual(scene.type, spec["type"])
+
+    def test_story_links_must_name_cards(self):
+        bad = {**STORY, "links": [{"id": "l1", "from": "cust", "to": "nobody"}]}
+        with self.assertRaises(ValidationError):
+            parse_scene({"scene_id": "scn_test0002", **bad})
+
+    def test_requested_duration_is_bounded(self):
+        with self.assertRaises(ValidationError):
+            parse_scene({"scene_id": "scn_test0003", **PROCESS, "requested_duration_sec": 0})
+
+
+class SlideRenderTests(unittest.TestCase):
+    def _html(self, project_id: str, spec: dict) -> tuple[str, Path, float, object]:
+        project = _STORE.load(project_id)
+        scene = parse_scene({"scene_id": _STORE.new_scene_id(), **spec})
+        project.scenes.append(scene)
+        duration = render_tools.plan_duration(project, scene)
+        folder = Path(project.folder) / "scenes" / scene.scene_id
+        folder.mkdir(parents=True, exist_ok=True)
+        html = render_slide_html(project, scene, duration, folder)
+        return Path(html).read_text(encoding="utf-8"), Path(html), duration, project
+
+    def test_templates_render_with_header_and_data(self):
+        project_id = _project("Templates")
+        server.demo_update_project_settings(project_id=project_id, kicker="ACME  ·  TOUR")
+        for spec in (STORY, TIMELINE, PROCESS, HERO):
+            text, _path, duration, _project_obj = self._html(project_id, spec)
+            self.assertIn("const DATA", text, spec["type"])
+            self.assertIn(spec["title"], text)
+            self.assertGreater(duration, 2)
+            if spec["type"] != "hero":
+                self.assertIn("ACME", text, "the project kicker reaches the slide header")
+
+    @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
+    def test_slides_capture_without_layout_problems(self):
+        project_id = _project("Capture")
+        for spec in (STORY, TIMELINE, PROCESS):
+            _text, html, duration, project = self._html(project_id, spec)
+            png = Path(project.folder) / f"{spec['type']}.png"
+            issues = capture_html_png(html, png, 1280, 720, duration * 0.9)
+            self.assertTrue(png.is_file())
+            self.assertEqual(issues, [], f"{spec['type']}: {issues}")
+
+    def test_multi_clip_underlay_has_the_scene_length(self):
+        project_id = _project("Underlay")
+        source = _video(Path(_TMP) / "clip.mp4")
+        added = server.demo_add_multi_clip_scene(
+            project_id=project_id, title="Clips", video_path=str(source),
+            segments=json.dumps([{"start_sec": 0, "end_sec": 1.5}, {"start_sec": 2, "end_sec": 3.5, "crop": {"x": 0, "y": 0, "w": 320, "h": 180}}]),
+        )
+        self.assertTrue(added.startswith("✅"), added)
+        project = _STORE.load(project_id)
+        scene = project.scenes[0]
+        duration = render_tools.plan_duration(project, scene)
+        self.assertAlmostEqual(duration, 3.0, delta=0.6, msg="footage length when there is no narration")
+        folder = Path(project.folder) / "scenes" / scene.scene_id
+        underlay = scene_underlay(project, scene, duration, folder)
+        from demo_studio_mcp.binaries import probe_media
+
+        self.assertAlmostEqual(probe_media(underlay)["duration"], duration, delta=0.15)
+        self.assertEqual(scene_underlay(project, scene, duration, folder), underlay, "cached")
+
+
+class SlideToolTests(unittest.TestCase):
+    def test_add_insert_duplicate_and_storyboard_round_trip(self):
+        project_id = _project("Storyboard")
+        story = server.demo_add_story_scene(
+            project_id=project_id, title=STORY["title"], cards=json.dumps(STORY["cards"]), links=json.dumps(STORY["links"]),
+            steps=json.dumps(STORY["steps"]), bubbles=json.dumps(STORY["bubbles"]), counters=json.dumps(STORY["counters"]),
+            banner=json.dumps(STORY["banner"]), narration_lines=json.dumps(STORY["narration_lines"]),
+        )
+        self.assertTrue(story.startswith("✅"), story)
+        story_id = _json_block(story)["scene_id"]
+        timeline = server.demo_add_timeline_scene(
+            project_id=project_id, title="Where we are", milestones=json.dumps(TIMELINE["milestones"]), today=1.5, insert_at=0,
+        )
+        self.assertEqual(_json_block(timeline)["position"], 0)
+        duplicate = server.demo_duplicate_scene(project_id=project_id, scene_id=story_id, patch='{"title": "How it works, again"}')
+        self.assertTrue(duplicate.startswith("✅"), duplicate)
+        project = _STORE.load(project_id)
+        self.assertEqual([scene.type for scene in project.scenes], ["timeline", "story", "story"])
+        self.assertEqual(project.scenes[2].title, "How it works, again")
+        self.assertNotEqual(project.scenes[2].scene_id, story_id)
+
+        target = Path(_TMP) / "board.json"
+        exported = server.demo_export_storyboard(project_id=project_id, path=str(target))
+        self.assertTrue(exported.startswith("✅"), exported)
+        board = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(len(board["scenes"]), 3)
+        self.assertNotIn("scene_id", board["scenes"][0], "managed fields are not exported")
+
+        other = _project("Imported")
+        refused = server.demo_import_storyboard(project_id=other, storyboard=str(target), mode="replace")
+        self.assertIn("Confirmation required", refused)
+        imported = server.demo_import_storyboard(project_id=other, storyboard=str(target))
+        self.assertEqual(_json_block(imported)["scenes"], 3)
+        bad = dict(board, scenes=board["scenes"] + [{"type": "story", "title": "broken", "cards": []}])
+        failed = server.demo_import_storyboard(project_id=other, storyboard=json.dumps(bad))
+        self.assertTrue(failed.startswith("❌"), failed)
+        self.assertEqual(len(_STORE.load(other).scenes), 3, "a bad storyboard changes nothing")
+
+    def test_generic_add_scene_and_unknown_icon_warning(self):
+        project_id = _project("Generic")
+        spec = dict(PROCESS, steps=[{"title": "Odd", "icon": "no-such-icon"}])
+        added = server.demo_add_scene(project_id=project_id, scene=json.dumps(spec))
+        self.assertTrue(added.startswith("✅"), added)
+        self.assertEqual(_json_block(added)["unknown_icons"], ["no-such-icon"])
+
+    def test_set_project_theme_from_brand_file(self):
+        project_id = _project("Brand")
+        path = Path(_TMP) / "acme-brand.json"
+        path.write_text(json.dumps({
+            "name": "acme-brand-test", "mode": "dark",
+            "colors": {"bg": "#07070E", "text": "#F6F7FB", "muted": "#A0A4B8", "primary": "#EC008C", "accent": "#00C2FF"},
+            "header": {"chapter_chip": True, "kicker": "ACME"},
+        }), encoding="utf-8")
+        result = server.demo_set_project_theme(project_id=project_id, theme_path=str(path))
+        self.assertNotIn("❌", result[:2], result)
+        self.assertEqual(_STORE.load(project_id).settings.theme, "acme-brand-test")
+        again = server.demo_set_project_theme(project_id=project_id, theme_path=str(path))
+        self.assertTrue(again.startswith("❌"), "an existing theme needs overwrite=true")
+        self.assertNotIn("❌", server.demo_set_project_theme(project_id=project_id, theme_path=str(path), overwrite=True)[:2])
+
+    def test_settings_validate_narration_values(self):
+        project_id = _project("Settings")
+        ok = server.demo_update_project_settings(project_id=project_id, voice_rate="+5%", voice_pitch="-2Hz", kicker="ACME")
+        self.assertTrue(ok.startswith("✅"), ok)
+        bad = server.demo_update_project_settings(project_id=project_id, voice_rate="fast")
+        self.assertTrue(bad.startswith("❌"), bad)
+        self.assertTrue(server.demo_update_project_settings(project_id=project_id, narration_mode="words").startswith("❌"))
+        self.assertTrue(server.demo_update_project_settings(project_id=project_id, pronunciations='{"SQL": 1}').startswith("❌"))
+
+
+class DraftAndTimelineTests(unittest.TestCase):
+    def test_draft_project_is_smaller_and_keeps_only_narration(self):
+        project_id = _project("Draft", "1920x1080")
+        server.demo_add_scene(project_id=project_id, scene=json.dumps(PROCESS))
+        real = _STORE.load(project_id)
+        draft = render_tools.draft_project(real)
+        self.assertEqual(draft.settings.resolution, (960, 540))
+        self.assertEqual(draft.settings.fps, render_tools.DRAFT_FPS)
+        draft.scenes[0].line_starts = [0.4, 2.0]
+        draft.scenes[0].line_durations = [1.2, 1.5]
+        draft.scenes[0].title = "changed in the draft"
+        render_tools.DraftStore(_STORE, real).save(draft)
+        saved = _STORE.load(project_id)
+        self.assertEqual(saved.settings.resolution, (1920, 1080))
+        self.assertEqual(saved.scenes[0].line_starts, [0.4, 2.0])
+        self.assertEqual(saved.scenes[0].title, PROCESS["title"])
+
+    def test_timeline_places_scenes_and_lines(self):
+        project_id = _project("Timeline")
+        server.demo_add_scene(project_id=project_id, scene=json.dumps(PROCESS))
+        server.demo_add_scene(project_id=project_id, scene=json.dumps(TIMELINE))
+        project = _STORE.load(project_id)
+        project.scenes[1].line_starts = [0.5, 2.0]
+        project.scenes[1].line_durations = [1.2, 1.0]
+        timeline = render_tools.render_timeline(project, [5.0, 6.0], "fade", 0.5, Path("out.mp4"))
+        self.assertEqual(timeline["duration_sec"], 10.5)
+        second = timeline["scenes"][1]
+        self.assertEqual(second["start_sec"], 4.5)
+        self.assertEqual(second["lines"][1], {"index": 1, "text": TIMELINE["narration_lines"][1], "start_sec": 6.5, "end_sec": 7.5})
+
+
+class ReviewTests(unittest.TestCase):
+    TIMELINE = {
+        "duration_sec": 20.0,
+        "scenes": [
+            {"scene_id": "a", "type": "hero", "title": "Open", "start_sec": 0, "duration_sec": 5, "end_sec": 5,
+             "lines": [{"index": 0, "text": "Hello there.", "start_sec": 1.0, "end_sec": 3.0}]},
+            {"scene_id": "b", "type": "story", "title": "Story", "start_sec": 5, "duration_sec": 15, "end_sec": 20,
+             "lines": [{"index": 0, "text": "This line is lost.", "start_sec": 8.0, "end_sec": 10.0}]},
+        ],
+    }
+
+    def test_sheet_times_follow_scenes(self):
+        picks = review_tools.sheet_times(self.TIMELINE, 20, 12)
+        self.assertEqual(picks[0], (2.5, "1. Open"))
+        self.assertEqual(len(picks), 3, "the 15 s scene gets two frames")
+        self.assertEqual(len(review_tools.sheet_times(None, 20, 4)), 4)
+
+    def test_check_render_flags_silent_lines_and_black_gaps(self):
+        problems, notes = review_tools.check_render(Path("x.mp4"), self.TIMELINE, [(6.0, 7.0), (19.0, 20.0)], [(7.5, 10.5)], 20.0)
+        self.assertTrue(any("line 0 is silent" in item and item.startswith("b") for item in problems), problems)
+        self.assertTrue(any("black picture 6.0-7.0" in item for item in problems), problems)
+        self.assertTrue(any("fade" in item for item in notes), notes)
+        problems, _notes = review_tools.check_render(Path("x.mp4"), self.TIMELINE, [], [], 23.0)
+        self.assertTrue(any("timeline expects" in item for item in problems))
+
+    def test_contact_sheet_and_verify_on_a_real_file(self):
+        project_id = _project("Review")
+        project = _STORE.load(project_id)
+        out = Path(project.folder) / "out"
+        out.mkdir(exist_ok=True)
+        mp4 = _video(out / "review.mp4", seconds=3)
+        sheet = server.demo_contact_sheet(project_id=project_id, frames=4, columns=2, thumb_width=240)
+        self.assertTrue(sheet.startswith("✅"), sheet)
+        self.assertTrue(mp4.with_name("review-sheet.png").is_file())
+        verify = server.demo_verify_render(project_id=project_id)
+        self.assertIn("no timeline.json", verify)
+
+
+if __name__ == "__main__":
+    unittest.main()

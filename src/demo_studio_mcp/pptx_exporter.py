@@ -533,6 +533,53 @@ def _build_media_slide(
     return slide
 
 
+def _page_text(scene) -> list[str]:
+    rows: list[str] = []
+    for name in ("cards", "milestones", "steps", "stats"):
+        for item in getattr(scene, name, []) or []:
+            label = getattr(item, "title", None) or getattr(item, "value", None)
+            detail = getattr(item, "text", None) or getattr(item, "label", None) or getattr(item, "subtitle", None)
+            if label:
+                rows.append(f"{label}: {detail}" if detail else label)
+    for name in ("title_line2", "subtitle", "footer"):
+        value = getattr(scene, name, None)
+        if value:
+            rows.append(value)
+    return rows[:8]
+
+
+def _build_page_slide(project: Project, scene, render_visuals: bool, tmp_dir: Path, media_counter: list[int]) -> _SlideSpec:
+    """Hero and slide scenes: a picture of the final state, full bleed, or a text card without Chromium."""
+    pal = _theme_palette(project, scene)
+    slide = _SlideSpec(bg_hex=pal["bg"], notes=scene.narration_script or "")
+    duration = max(scene.duration_sec or 6.0, 2.0)
+    if render_visuals and chromium_executable() and scene.type != "multi_clip":
+        from demo_studio_mcp.flow_renderer import render_slide_html
+
+        stamp = max(0.1, duration - (getattr(scene, "fade_out_sec", 0) or 0) - 0.2)
+        html = render_slide_html(project, scene, duration, tmp_dir / scene.scene_id)
+        png = tmp_dir / f"{scene.scene_id}-page.png"
+        width, height = project.settings.resolution
+        capture_html_png(html, png, width, height, stamp)
+        _add_image_fitted(slide, 2, png, 0, 0, _px(1920), _px(1080), media_counter)
+        return slide
+    sid = _header(slide, pal, scene.type.replace("_", " ").upper(), scene.title, getattr(scene, "subtitle", None) or "")
+    poster = tmp_dir / f"{scene.scene_id}-poster.png"
+    segments = getattr(scene, "segments", None)
+    if render_visuals and segments:
+        source = Path(project.folder) / (segments[0].video_path or scene.video_path)
+        if _extract_poster(source, poster, segments[0].start_sec + 0.5):
+            _add_image_fitted(slide, sid, poster, _px(110), _px(250), _px(1700), _px(750), media_counter)
+            return slide
+    for index, row in enumerate(_page_text(scene)):
+        slide.shapes_xml.append(
+            _text_xml(sid, _px(110), _px(270 + index * 92), _px(1700), _px(76), [(row, 16, pal["text"], False)],
+                      anchor="ctr", fill_hex=pal["card"], line_hex=pal["line"], preset="roundRect", pad_lr=160000)
+        )
+        sid += 1
+    return slide
+
+
 def export_presentation(
     project: Project,
     output_path: Path,
@@ -568,6 +615,8 @@ def export_presentation(
                     slides.append(_build_screenshot_slide(project, scene, render_visuals, tmp_dir, media_counter))
                 elif isinstance(scene, (WebRecordingScene, VideoClipScene)):
                     slides.append(_build_media_slide(project, scene, render_visuals, tmp_dir, media_counter))
+                else:
+                    slides.append(_build_page_slide(project, scene, render_visuals, tmp_dir, media_counter))
 
         if not include_notes:
             for s in slides:

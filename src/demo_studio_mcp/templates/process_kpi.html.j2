@@ -1,0 +1,77 @@
+{% extends "_slide_base.html.j2" %}
+{% block style %}
+  #arr { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; overflow: visible; }
+  .ps .tile { position: absolute; left: 34px; top: 60px; width: 80px; height: 80px; }
+  .ps .txt { position: absolute; left: 136px; right: 22px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  .ps .t { font-size: 28px; white-space: nowrap; }
+  .ps .x { font-size: 22px; font-weight: 500; line-height: 1.25; color: var(--muted); }
+  .st .v { position: absolute; left: 52px; top: 30px; font-size: 120px; line-height: 1.1; white-space: nowrap;
+    background: linear-gradient(90deg, var(--c), color-mix(in srgb, var(--c) 65%, #fff)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .st .l { position: absolute; left: 60px; right: 32px; top: 190px; font-size: 34px; font-weight: 300; white-space: nowrap; }
+  .blocks { position: absolute; right: 48px; top: 184px; display: flex; gap: 14px; }
+  .blk { width: 46px; height: 64px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700;
+    background: color-mix(in srgb, var(--c) 28%, transparent); border: 2px solid color-mix(in srgb, var(--c) 90%, transparent); }
+  .blk.opt { background: color-mix(in srgb, var(--c) 12%, transparent); border-color: color-mix(in srgb, var(--c) 43%, transparent); color: var(--muted); }
+  #foot { position: absolute; left: 960px; transform: translateX(-50%); height: 42px; font-size: 19px; padding: 0 22px; --c: var(--warning); }
+{% endblock %}
+{% block stage %}
+  <svg id="arr">
+    {% for a in d.arrows %}
+    <g id="ar{{ loop.index0 }}" style="opacity: 0; stroke: {{ a.color }}; fill: {{ a.color }}">
+      <line x1="{{ a.x0 }}" y1="{{ a.y }}" x2="{{ a.x1 - 14 }}" y2="{{ a.y }}" style="stroke-width: 3; stroke-opacity: 0.6"/>
+      <polygon points="{{ a.x1 }},{{ a.y }} {{ a.x1 - 18 }},{{ a.y - 10 }} {{ a.x1 - 18 }},{{ a.y + 10 }}" style="stroke: none"/>
+    </g>
+    {% endfor %}
+  </svg>
+  {% for a in d.arrows %}<div class="gdot" id="ad{{ loop.index0 }}" style="--c: {{ a.color }}; top: {{ a.y }}px; opacity: 0"></div>{% endfor %}
+  {% for s in d.steps %}
+  <div class="card ps" id="ps{{ loop.index0 }}" data-name="{{ s.title }}" data-in="{{ s.t }}" data-d="0.6" data-dy="26"
+       style="left: {{ s.x }}px; top: {{ s.y }}px; width: {{ s.w }}px; height: {{ s.h }}px; --c: {{ s.color }}">
+    <div class="glow"></div>
+    <div class="tile"><svg class="ic"><use href="#i-{{ s.icon }}"/></svg></div>
+    <div class="txt">
+      <div class="t hf fit" data-maxw="{{ s.w - 158 }}">{{ s.title }}</div>
+      {% if s.text %}<div class="x">{{ s.text }}</div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% for s in d.stats %}
+  <div class="card st" id="st{{ loop.index0 }}" data-name="{{ s.label }}" data-in="{{ s.t }}" data-d="0.7" data-dy="30"
+       style="left: {{ s.x }}px; top: {{ s.y }}px; width: {{ s.w }}px; height: {{ s.h }}px; --c: {{ s.color }}">
+    <div class="glow"></div>
+    <div class="bar"></div>
+    <div class="v hf" id="sv{{ loop.index0 }}">{{ s.value }}</div>
+    <div class="l fit" data-maxw="{{ s.w - 76 }}">{{ s.label }}</div>
+    {% if s.blocks %}
+    <div class="blocks">{% for b in s.blocks %}<div class="blk{% if b.optional %} opt{% endif %}" data-in="{{ b.t }}" data-d="0.4" data-dy="10">{{ s.block_label }}</div>{% endfor %}</div>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if d.footnote %}
+  <div id="foot" class="pill hf" style="top: {{ d.foot_y }}px; opacity: 0">{{ d.footnote }}</div>
+  {% endif %}
+{% endblock %}
+{% block script %}
+    const fmt = (value, target) => (Number.isInteger(target) ? Math.round(value).toString() : value.toFixed(1));
+    UPDATERS.push((t) => {
+      DATA.arrows.forEach((a, i) => {
+        const shown = prog(t, a.t, 0.5);
+        $("#ar" + i).style.opacity = shown.toFixed(3);
+        const dot = $("#ad" + i);
+        const u = (((t - a.t) * 0.8 + a.phase) % 1 + 1) % 1;
+        dot.style.left = lerp(a.x0, a.x1 - 18, smooth(u)).toFixed(1) + "px";
+        dot.style.opacity = (shown * Math.min(1, u * 6, (1 - u) * 6)).toFixed(3);
+      });
+      DATA.steps.forEach((s, i) => {
+        $(".glow", $("#ps" + i)).style.opacity = (s.glow === null ? 0 : prog(t, s.glow, 0.5)).toFixed(3);
+      });
+      DATA.stats.forEach((s, i) => {
+        $(".glow", $("#st" + i)).style.opacity = (0.6 * prog(t, s.t + 0.4, 0.6)).toFixed(3);
+        if (s.count_to !== null) {
+          const value = s.count_to * ease((t - s.t) / 1.2);
+          $("#sv" + i).textContent = fmt(value, s.count_to) + (s.rest ? " " + s.rest : "");
+        }
+      });
+      if (DATA.footnote) $("#foot").style.opacity = prog(t, DATA.foot_t, 0.6).toFixed(3);
+    });
+{% endblock %}

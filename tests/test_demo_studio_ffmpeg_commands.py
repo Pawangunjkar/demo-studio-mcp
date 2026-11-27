@@ -73,6 +73,9 @@ class FfmpegCommandTests(unittest.TestCase):
         self.assertIn("volume=0.15", graph)
         self.assertIn("sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400", graph)
         self.assertIn("amix=", graph)
+        self.assertIn("asplit=2[narr][key]", graph)
+        self.assertLess(graph.index("amix="), graph.index("loudnorm="), "loudness is normalised after the mix")
+        self.assertEqual(graph.count("[narr]"), 2, "each label is produced once and consumed once")
 
 
 if __name__ == "__main__":

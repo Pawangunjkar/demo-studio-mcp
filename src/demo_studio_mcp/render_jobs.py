@@ -276,6 +276,7 @@ class JobManager:
             job.output_mp4 = result["mp4"]
             job.output_srt = result["srt"]
             job.output_vtt = result.get("vtt")
+            job.output_timeline = result.get("timeline")
             job.scenes_cached = result["cached"]
             job.scenes_rendered = result["rendered"]
         job.finished_at = utc_now()

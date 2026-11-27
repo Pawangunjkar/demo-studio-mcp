@@ -12,9 +12,9 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
-RENDERER_VERSION = "7"
+RENDERER_VERSION = "8"
 
 # Colours older projects stored as "brand"; equal to the theme, so they are dropped on load.
 BRAND_DEFAULTS: dict[str, dict[str, str]] = {
@@ -57,8 +57,13 @@ LEGACY_FONT = "Inter, Segoe UI, Arial, sans-serif"
 UNSAFE_FONT = r"[;{}<>\\]"
 BACKDROP_STYLES = (
     "solid", "gradient", "radial", "mesh", "aurora", "grid", "dots",
-    "blueprint", "waves", "particles", "bokeh", "noise", "stripes",
+    "blueprint", "waves", "particles", "bokeh", "noise", "stripes", "orbs",
 )
+COLOR_TOKENS = ("primary", "secondary", "accent", "success", "warning", "danger", "text", "muted")
+COLOR_REF_PATTERN = COLOR_PATTERN[:-2] + "|" + "|".join(COLOR_TOKENS) + ")$"
+ColorRef = Annotated[str, Field(pattern=COLOR_REF_PATTERN)]
+RATE_PATTERN = r"^[+-]\d{1,3}%$"
+PITCH_PATTERN = r"^[+-]\d{1,3}Hz$"
 
 
 class Brand(BaseModel):
@@ -83,6 +88,7 @@ class Backdrop(BaseModel):
     speed: float = Field(default=1.0, ge=0.1, le=4)
     vignette: bool = False
     grain: bool = False
+    dot_grid: bool = False
 
 
 class NodeStyle(BaseModel):
@@ -156,6 +162,13 @@ class Settings(BaseModel):
     scene_padding_after_sec: float = 0.6
     min_scene_duration_sec: float = 2.0
     transition: Transition = Field(default_factory=Transition)
+    narration_mode: Literal["scene", "lines"] = "scene"
+    line_gap_sec: float = Field(default=0.35, ge=0, le=5)
+    pronunciations: dict[str, str] = Field(default_factory=dict)
+    voice_rate: str = Field(default="+0%", pattern=RATE_PATTERN)
+    voice_pitch: str = Field(default="+0Hz", pattern=PITCH_PATTERN)
+    voice_volume: str = Field(default="+0%", pattern=RATE_PATTERN)
+    kicker: str | None = Field(default=None, max_length=80)
 
     @model_validator(mode="before")
     @classmethod
@@ -177,6 +190,11 @@ class Settings(BaseModel):
         check_flow_style(self.flow_style)
         if self.font_family is not None and (len(self.font_family) > 160 or re.search(UNSAFE_FONT, self.font_family)):
             raise ValueError("font_family must be a plain CSS font list without ; { } < > or backslashes")
+        if len(self.pronunciations) > 200:
+            raise ValueError("pronunciations holds at most 200 entries")
+        for word, spoken in self.pronunciations.items():
+            if not word.strip() or len(word) > 60 or len(spoken) > 120:
+                raise ValueError(f"pronunciation {word!r}: the word must be 1-60 characters and the spoken form at most 120")
         return self
 
     @model_validator(mode="after")
@@ -299,14 +317,26 @@ class FlowEdge(BaseModel):
 
 
 class StepAt(BaseModel):
-    sentence: int | None = None
+    """When something happens: a narration line ("sentence" or "line", 0-based) plus a fraction of it, or a time.
+
+    {"sentence": 2, "frac": 0.5} is halfway through the third line; offset_sec nudges either clock.
+    """
+
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    sentence: int | None = Field(default=None, validation_alias=AliasChoices("sentence", "line"))
     time_sec: float | None = None
+    frac: float = Field(default=0, ge=0, le=1)
+    offset_sec: float = Field(default=0, ge=-30, le=30)
 
     @model_validator(mode="after")
     def one_clock(self) -> "StepAt":
         if (self.sentence is None) == (self.time_sec is None):
-            raise ValueError("steps[].at needs exactly one of sentence or time_sec")
+            raise ValueError("at needs exactly one of sentence (or line) or time_sec")
         return self
+
+
+Anchor = StepAt
 
 
 class FlowStep(BaseModel):
@@ -350,6 +380,25 @@ class SceneBase(BaseModel):
     clip_path: str | None = None
     error: str | None = None
     theme_override: str | None = Field(default=None, pattern=THEME_NAME_PATTERN)
+    narration_lines: list[str] | None = Field(default=None, max_length=40)
+    voice: str | None = None
+    voice_rate: str | None = Field(default=None, pattern=RATE_PATTERN)
+    voice_pitch: str | None = Field(default=None, pattern=PITCH_PATTERN)
+    voice_volume: str | None = Field(default=None, pattern=RATE_PATTERN)
+    lead_sec: float | None = Field(default=None, ge=0, le=10)
+    gap_sec: float | None = Field(default=None, ge=0, le=5)
+    tail_sec: float | None = Field(default=None, ge=0, le=10)
+    line_starts: list[float] = Field(default_factory=list)
+    line_durations: list[float] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def lines_match_script(self):
+        if self.narration_lines is not None:
+            lines = [line.strip() for line in self.narration_lines if line and line.strip()]
+            self.narration_lines = lines or None
+            if lines:
+                self.narration_script = " ".join(lines)
+        return self
 
 
 class BackgroundMixin(BaseModel):
@@ -413,6 +462,8 @@ class VideoClipScene(SceneBase):
     speed: float = Field(default=1.0, ge=0.25, le=4.0)
     speed_mode: Literal["fixed", "fit"] = "fixed"
     mute_original_audio: bool = True
+    original_audio_volume: float = Field(default=1.0, ge=0, le=2)
+    audio_fade_out_sec: float = Field(default=0.0, ge=0, le=5)
     zoom_regions: list[ZoomRegion] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -442,8 +493,331 @@ class WebRecordingScene(SceneBase):
     recording_path: str | None = None
 
 
+ID_PATTERN = r"^[A-Za-z][A-Za-z0-9_-]{0,31}$"
+
+
+class Chip(BaseModel):
+    """A short coloured label. color is a theme token (primary, accent, success, ...) or a CSS colour."""
+
+    model_config = {"extra": "forbid"}
+
+    text: str = Field(min_length=1, max_length=48)
+    color: ColorRef | None = None
+    icon: str | None = None
+    filled: bool = False
+    at: StepAt | None = None
+
+
+class SlideHeader(BaseModel):
+    """Chapter chip, title and subtitle at the top of a slide scene, with the project kicker at the right."""
+
+    subtitle: str | None = Field(default=None, max_length=120)
+    chapter: str | None = Field(default="auto", max_length=4)
+    requested_duration_sec: float | None = Field(default=None, gt=0, le=600)
+
+
+class ClipSegment(BaseModel):
+    """A piece of source video. crop is in source pixels and is grown to the window's aspect ratio.
+
+    at sets when the segment starts on screen (default: the start of narration line k for segment k, 0.3 s early).
+    The segment is retimed to fill the time until the next segment starts (fit=true), or plays at 1x and holds.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    start_sec: float = Field(ge=0)
+    end_sec: float
+    crop: PixelRect | None = None
+    video_path: str | None = None
+    at: StepAt | None = None
+    fit: bool = True
+
+    @model_validator(mode="after")
+    def ordered(self) -> "ClipSegment":
+        if self.end_sec <= self.start_sec:
+            raise ValueError("segment end_sec must be greater than start_sec")
+        return self
+
+
+class HeroScene(SceneBase, BackgroundMixin):
+    """Opening or closing card: kicker, two-line title (second line in the theme gradient), subtitle, chips, badge."""
+
+    type: Literal["hero"] = "hero"
+    kicker: str | None = Field(default=None, max_length=80)
+    title_line2: str | None = Field(default=None, max_length=80)
+    subtitle: str | None = Field(default=None, max_length=160)
+    chips: list[Chip] = Field(default_factory=list, max_length=6)
+    badge: Chip | None = None
+    footer: str | None = Field(default=None, max_length=60)
+    align: Literal["left", "center"] = "left"
+    overlay: Literal["left", "center", "none"] | None = None
+    video_start_sec: float = Field(default=0, ge=0)
+    video_end_sec: float | None = None
+    fade_out_sec: float = Field(default=0, ge=0, le=3)
+    title_at: StepAt | None = None
+    title2_at: StepAt | None = None
+    subtitle_at: StepAt | None = None
+    footer_at: StepAt | None = None
+    requested_duration_sec: float | None = None
+
+
+class KeyCard(BaseModel):
+    """A key-message card. value replaces text with a bold coloured line, for example "▼ $80.27 lower"."""
+
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=60)
+    text: str | None = Field(default=None, max_length=90)
+    value: str | None = Field(default=None, max_length=40)
+    icon: str = "spark"
+    color: ColorRef | None = None
+    at: StepAt | None = None
+
+
+class DemoSplitScene(SceneBase, SlideHeader):
+    """App window playing cropped clip segments on one side, key-message cards lighting up on the other."""
+
+    type: Literal["demo_split"] = "demo_split"
+    video_path: str
+    segments: list[ClipSegment] = Field(min_length=1, max_length=12)
+    cards: list[KeyCard] = Field(default_factory=list, max_length=4)
+    window_label: str | None = Field(default=None, max_length=48)
+    window_status: str | None = Field(default="LIVE", max_length=32)
+    window_side: Literal["left", "right"] = "left"
+    crossfade_sec: float = Field(default=0.35, ge=0, le=1.5)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_backdrop(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        return self
+
+
+class MultiClipScene(SceneBase):
+    """Several source segments, each with its own crop, retimed to its narration line and crossfaded, full frame."""
+
+    type: Literal["multi_clip"] = "multi_clip"
+    video_path: str
+    segments: list[ClipSegment] = Field(min_length=1, max_length=20)
+    crossfade_sec: float = Field(default=0.35, ge=0, le=1.5)
+    requested_duration_sec: float | None = Field(default=None, gt=0, le=600)
+
+
+class StoryItem(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    text: str = Field(min_length=1, max_length=48)
+    icon: str | None = None
+    color: ColorRef | None = None
+    tag: str | None = Field(default=None, max_length=12)
+    muted: bool = False
+
+
+class StoryCard(BaseModel):
+    """A card in a story diagram. Cards with items are drawn larger; badge sits at the bottom (for example a lock)."""
+
+    model_config = {"extra": "forbid"}
+
+    id: str = Field(pattern=ID_PATTERN)
+    title: str = Field(min_length=1, max_length=40)
+    subtitle: str | None = Field(default=None, max_length=60)
+    icon: str | None = None
+    color: ColorRef | None = None
+    items: list[StoryItem] = Field(default_factory=list, max_length=5)
+    badge: Chip | None = None
+    at: StepAt | None = None
+
+
+class StoryLink(BaseModel):
+    """Request lane (left to right) and response lane (right to left) between two neighbouring cards."""
+
+    model_config = {"extra": "forbid", "populate_by_name": True}
+
+    id: str = Field(pattern=ID_PATTERN)
+    from_card: str = Field(alias="from")
+    to: str
+    response: bool = True
+
+
+class Burst(BaseModel):
+    """count glowing dots travelling along a link lane, interval_sec apart."""
+
+    model_config = {"extra": "forbid"}
+
+    link: str
+    direction: Literal["request", "response"] = "request"
+    count: int = Field(default=1, ge=1, le=16)
+    color: ColorRef | None = None
+    interval_sec: float = Field(default=0.32, ge=0.05, le=3)
+    travel_sec: float = Field(default=0.6, ge=0.1, le=4)
+    delay_sec: float = Field(default=0, ge=0, le=10)
+    counter: str | None = None
+
+
+class Bubble(BaseModel):
+    """Speech bubble next to a card."""
+
+    model_config = {"extra": "forbid"}
+
+    id: str = Field(pattern=ID_PATTERN)
+    text: str = Field(min_length=1, max_length=60)
+    card: str
+    position: Literal["above", "below"] = "above"
+    color: ColorRef | None = None
+
+
+class Counter(BaseModel):
+    """A pill above a link counting the dots of bursts that name it, e.g. "{n} Classic calls"; final_text replaces it at the end."""
+
+    model_config = {"extra": "forbid"}
+
+    id: str = Field(pattern=ID_PATTERN)
+    template: str = Field(default="{n}", max_length=40)
+    final_text: str | None = Field(default=None, max_length=40)
+    link: str
+    color: ColorRef | None = None
+
+
+class StoryStep(BaseModel):
+    """At at: glow the focus cards (until the next step that sets focus), send bursts, show or hide elements."""
+
+    model_config = {"extra": "forbid"}
+
+    at: StepAt
+    focus: list[str] | None = None
+    send: list[Burst] = Field(default_factory=list)
+    show: list[str] = Field(default_factory=list)
+    hide: list[str] = Field(default_factory=list)
+    thinking: str | None = None
+
+
+class StoryScene(SceneBase, SlideHeader):
+    """Cards in a row joined by request/response lanes, with dot bursts, counters, speech bubbles and a takeaway banner."""
+
+    type: Literal["story"] = "story"
+    cards: list[StoryCard] = Field(min_length=1, max_length=5)
+    links: list[StoryLink] = Field(default_factory=list, max_length=4)
+    bubbles: list[Bubble] = Field(default_factory=list, max_length=6)
+    counters: list[Counter] = Field(default_factory=list, max_length=3)
+    banner: list[Chip] = Field(default_factory=list, max_length=5)
+    steps: list[StoryStep] = Field(default_factory=list, max_length=40)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_refs(self) -> "StoryScene":
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        cards = [card.id for card in self.cards]
+        if len(set(cards)) != len(cards):
+            raise ValueError("card ids must be unique")
+        links = {link.id for link in self.links}
+        for link in self.links:
+            for end in (link.from_card, link.to):
+                if end not in cards:
+                    raise ValueError(f"link {link.id}: unknown card {end!r}")
+            if abs(cards.index(link.from_card) - cards.index(link.to)) != 1:
+                raise ValueError(f"link {link.id}: cards {link.from_card} and {link.to} must be next to each other")
+        elements = {bubble.id for bubble in self.bubbles} | {counter.id for counter in self.counters} | {"banner"}
+        for bubble in self.bubbles:
+            if bubble.card not in cards:
+                raise ValueError(f"bubble {bubble.id}: unknown card {bubble.card!r}")
+        for counter in self.counters:
+            if counter.link not in links:
+                raise ValueError(f"counter {counter.id}: unknown link {counter.link!r}")
+        for index, step in enumerate(self.steps):
+            for card in (step.focus or []) + ([step.thinking] if step.thinking else []):
+                if card not in cards:
+                    raise ValueError(f"steps[{index}]: unknown card {card!r}")
+            for burst in step.send:
+                if burst.link not in links:
+                    raise ValueError(f"steps[{index}]: unknown link {burst.link!r}")
+                if burst.counter and burst.counter not in {counter.id for counter in self.counters}:
+                    raise ValueError(f"steps[{index}]: unknown counter {burst.counter!r}")
+            for element in step.show + step.hide:
+                if element not in elements:
+                    raise ValueError(f"steps[{index}]: unknown element {element!r} (bubble ids, counter ids, or banner)")
+        return self
+
+
+class Milestone(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=40)
+    text: str | None = Field(default=None, max_length=70)
+    status: str | None = Field(default=None, max_length=28)
+    color: ColorRef | None = None
+    at: StepAt | None = None
+
+
+class TimelineScene(SceneBase, SlideHeader):
+    """Milestones alternating above and below a line; solid progress up to today, dashed after."""
+
+    type: Literal["timeline"] = "timeline"
+    milestones: list[Milestone] = Field(min_length=2, max_length=7)
+    today: float | None = Field(default=None, ge=0)
+    today_label: str = Field(default="TODAY", max_length=16)
+    today_at: StepAt | None = None
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_today(self) -> "TimelineScene":
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        if self.today is not None and self.today > len(self.milestones) - 1:
+            raise ValueError("today is a milestone position from 0 to len(milestones) - 1, e.g. 1.5")
+        return self
+
+
+class ProcessStep(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=40)
+    text: str | None = Field(default=None, max_length=60)
+    icon: str = "spark"
+    color: ColorRef | None = None
+    highlight: bool = False
+    at: StepAt | None = None
+
+
+class StatTile(BaseModel):
+    """A big number tile. blocks draws small labelled boxes (the last blocks_optional dimmed), e.g. 5 APIs."""
+
+    model_config = {"extra": "forbid"}
+
+    value: str = Field(min_length=1, max_length=20)
+    label: str = Field(min_length=1, max_length=60)
+    color: ColorRef | None = None
+    blocks: int = Field(default=0, ge=0, le=8)
+    blocks_optional: int = Field(default=0, ge=0, le=8)
+    block_label: str = Field(default="", max_length=6)
+    count_up: bool = False
+    at: StepAt | None = None
+
+
+class ProcessKpiScene(SceneBase, SlideHeader):
+    """A strip of up to 4 steps with moving dots, then up to 3 stat tiles with gradient numbers."""
+
+    type: Literal["process_kpi"] = "process_kpi"
+    steps: list[ProcessStep] = Field(default_factory=list, max_length=4)
+    stats: list[StatTile] = Field(default_factory=list, max_length=3)
+    footnote: str | None = Field(default=None, max_length=48)
+    footnote_at: StepAt | None = None
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def not_empty(self) -> "ProcessKpiScene":
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        if not self.steps and not self.stats:
+            raise ValueError("process_kpi needs steps, stats, or both")
+        return self
+
+
+SLIDE_TYPES = ("demo_split", "story", "timeline", "process_kpi")
+PAGE_TYPES = ("hero", *SLIDE_TYPES)
+
 Scene = Annotated[
-    Union[TitleScene, SummaryScene, FlowScene, ScreenshotScene, VideoClipScene, WebRecordingScene],
+    Union[
+        TitleScene, SummaryScene, FlowScene, ScreenshotScene, VideoClipScene, WebRecordingScene,
+        HeroScene, DemoSplitScene, MultiClipScene, StoryScene, TimelineScene, ProcessKpiScene,
+    ],
     Field(discriminator="type"),
 ]
 
@@ -489,6 +863,8 @@ class RenderJob(BaseModel):
     bg_music_path: str | None = None
     write_vtt: bool = False
     overwrite: bool = False
+    draft: bool = False
+    output_timeline: str | None = None
 
 
 def theme_css(name: str, brand: Brand | None = None) -> dict[str, str]:
@@ -507,6 +883,12 @@ def parse_scene(data: dict[str, Any]) -> Scene:
         "screenshot": ScreenshotScene,
         "video_clip": VideoClipScene,
         "web_recording": WebRecordingScene,
+        "hero": HeroScene,
+        "demo_split": DemoSplitScene,
+        "multi_clip": MultiClipScene,
+        "story": StoryScene,
+        "timeline": TimelineScene,
+        "process_kpi": ProcessKpiScene,
     }.get(scene_type)
     if model is None:
         raise ValueError(f"unknown scene type {scene_type!r}")

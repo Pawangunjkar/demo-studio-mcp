@@ -21,7 +21,7 @@ from demo_studio_mcp.binaries import ffmpeg_timeout, launch_browser, probe_media
 from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS, require_ffmpeg, run_ffmpeg
 from demo_studio_mcp.flow_layout import layout_flow, radial_hub
 from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, display_badge
-from demo_studio_mcp.subtitles import sentence_start_times, step_time
+from demo_studio_mcp.narration import anchor_time, line_clock
 from demo_studio_mcp.themes import backdrop_payload, scene_theme
 
 ROOT = Path(__file__).resolve().parent
@@ -117,6 +117,42 @@ def render_summary_html(project: Project, scene: SummaryScene, duration: float, 
     return _write_html(folder, html)
 
 
+def render_slide_html(project: Project, scene, duration: float, folder: Path, transparent: bool = False, has_video: bool = False) -> Path:
+    """Page for a slide scene (hero, demo_split, story, timeline, process_kpi), laid out on a 1920-wide stage."""
+    from demo_studio_mcp import slides
+
+    settings = project.settings
+    width, height = settings.resolution
+    theme = scene_theme(project, scene)
+    k, design_h = slides.design_size(project)
+    data = slides.render_payload(project, scene, duration, has_video, theme.spec)
+    header = None
+    if scene.type in slides.SLIDE_TYPES:
+        header = slides.header_data(project, scene, theme.kicker, theme.spec.chapter_chip)
+    static_from = data.get("static_from") if scene.type == "hero" else None
+    background = _background_vars(project, scene, folder, transparent) if scene.type == "hero" and not has_video else {
+        "background_layer": False, "background_image": None, "background_dim": 0, "transparent": False}
+    html = ENV.get_template(f"{scene.type}.html.j2").render(
+        width=width,
+        height=height,
+        k=round(k, 6),
+        design_h=design_h,
+        duration=duration,
+        d=data,
+        data_json=slides.json_markup(data),
+        header=header,
+        css=Markup(css_text(theme.css)),
+        font=Markup(theme.font),
+        heading_font=Markup(theme.heading_font),
+        font_faces=Markup(theme.font_faces),
+        backdrop_json=Markup(json.dumps(backdrop_payload(theme, width, height))),
+        punch=scene.type == "demo_split",
+        static_from=static_from,
+        **{**background, "transparent": transparent or background.get("transparent", False)},
+    )
+    return _write_html(folder, html)
+
+
 def camera_pose(cx: float, cy: float, box_w: float, box_h: float, zoom: float, frame_w: int, frame_h: int) -> dict[str, float]:
     """Place a node at the frame center without cutting its box off.
 
@@ -145,11 +181,11 @@ def render_flow_html(
     flow_style = looks.pop("flow_style")
     looks.pop("title_layout")
     laid = layout_flow(scene.flow_spec, settings.resolution[0], settings.resolution[1])
-    times = sentence_start_times(scene.narration_script or "", scene.word_timings, duration)
+    starts, durations = line_clock(project, scene, duration)
     steps = []
     packets = []
     for step in scene.flow_spec.steps:
-        start = step_time(step.at.sentence, step.at.time_sec, times, duration)
+        start = anchor_time(step.at, starts, durations, duration) or 0.0
         steps.append(
             {
                 "t": round(start, 3),
@@ -302,7 +338,8 @@ def capture_html_png(
     height: int,
     timestamp: float,
     background_video: Path | None = None,
-) -> None:
+) -> list[str]:
+    """Screenshot the page at timestamp. Returns the page's layout warnings (overflow, overlap, small text), if it checks."""
     from playwright.sync_api import sync_playwright
 
     png_path.parent.mkdir(parents=True, exist_ok=True)
@@ -315,9 +352,10 @@ def capture_html_png(
         page.evaluate("(t) => window.seekTo(t)", timestamp)
         page.wait_for_function("() => window.__ready === true", timeout=10000)
         page.screenshot(path=str(target), type="png", omit_background=background_video is not None)
+        issues = page.evaluate("() => (typeof window.__layoutCheck === 'function') ? window.__layoutCheck() : []")
         browser.close()
     if background_video is None:
-        return
+        return issues
     length = probe_media(background_video).get("duration") or 0
     stamp = timestamp % length if length > 0 else 0
     cmd = [
@@ -336,6 +374,7 @@ def capture_html_png(
         str(png_path),
     ]
     run_ffmpeg(cmd, png_path.with_name("preview.log"), 60)
+    return issues
 
 
 def _cover(width: int, height: int) -> str:

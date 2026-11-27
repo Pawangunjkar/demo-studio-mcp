@@ -33,6 +33,10 @@ dependencies = [
     "truststore>=0.10",
 ]
 
+[project.optional-dependencies]
+yaml = ["pyyaml>=6"]
+verify = ["faster-whisper>=1.0"]
+
 [project.scripts]
 demo-studio-mcp = "demo_studio_mcp.server:main"
 

@@ -17,7 +17,7 @@ from pydantic import Field, ValidationError
 
 from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS
 from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, SummaryScene, TitleScene, parse_scene
-from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
+from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok, insert_scene
 from demo_studio_mcp.theme_tools import parse_json_object
 from demo_studio_mcp.themes import resolve_theme
 
@@ -32,13 +32,31 @@ _THEME_OVERRIDE = (
     "It is used as designed, without the project's brand overrides."
 )
 _BACKDROP = 'Optional JSON override of the theme backdrop for this scene, e.g. {"style": "particles", "animated": true}.'
+_INSERT = "Storyboard position: 0 = first scene. Omit to append at the end."
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 PATCH_LOCKED = {
     "scene_id", "type", "status", "content_hash", "clip_path", "word_timings", "duration_sec",
     "error", "narration_source", "audio_path", "transcript_path", "recording_path",
+    "line_starts", "line_durations",
 }
 ASSET_FIELDS = {"image_path", "video_path", "background_path"}
+VOICE_FIELDS = ("narration_script", "narration_lines", "voice", "voice_rate", "voice_pitch", "voice_volume", "lead_sec", "gap_sec", "tail_sec")
+
+
+def copy_segment_assets(store: ProjectStore, project, segments: Any) -> Any:
+    """Copy segment video_path files into the project (paths already inside it are kept)."""
+    if not isinstance(segments, list):
+        return segments
+    folder = store.folder_of(project)
+    copied = []
+    for item in segments:
+        if isinstance(item, dict) and item.get("video_path"):
+            path = Path(item["video_path"])
+            if path.is_absolute() or not (folder / path).is_file():
+                item = {**item, "video_path": store.copy_asset(str(path), project)}
+        copied.append(item)
+    return copied
 
 
 def background_asset(store: ProjectStore, project, path: str | None) -> str | None:
@@ -87,6 +105,10 @@ def apply_scene_patch(store: ProjectStore, project, scene, patch: dict[str, Any]
         patch[key] = background_asset(store, project, patch[key]) if key == "background_path" else store.copy_asset(patch[key], project)
     if "narration_script" in patch:
         patch["narration_script"] = (patch["narration_script"] or "").strip() or None
+        if "narration_lines" not in patch:
+            patch["narration_lines"] = None
+    if "segments" in patch:
+        patch["segments"] = copy_segment_assets(store, project, patch["segments"])
     if patch.get("theme_override"):
         check_theme(patch["theme_override"])
     merged = _deep_merge(scene.model_dump(mode="json", by_alias=True), patch)
@@ -97,11 +119,12 @@ def apply_scene_patch(store: ProjectStore, project, scene, patch: dict[str, Any]
         if errors:
             raise ValueError("flow_spec is invalid: " + "; ".join(errors[:5]))
     updated = parse_scene(merged)
-    if updated.narration_script != scene.narration_script:
+    if any(getattr(updated, name) != getattr(scene, name) for name in VOICE_FIELDS):
         if updated.narration_source != "imported":
             updated.narration_source = "tts" if updated.narration_script else "none"
         updated.audio_path = None if updated.narration_source != "imported" else updated.audio_path
         updated.word_timings = []
+        updated.line_starts, updated.line_durations = [], []
     updated.status = "pending"
     updated.error = None
     return updated
@@ -129,6 +152,7 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         layout: Annotated[str | None, Field(description="center, left, or split. Default comes from the theme.")] = None,
         theme_override: Annotated[str | None, Field(description=_THEME_OVERRIDE)] = None,
         backdrop: Annotated[str | None, Field(description=_BACKDROP)] = None,
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
     ) -> str:
         """
         Append a title, section, or outro card.
@@ -159,11 +183,15 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 theme_override=check_theme(theme_override),
                 backdrop=parse_json_object(backdrop, "backdrop") or None,
             )
-            project.scenes.append(scene)
+            position = insert_scene(project, scene, insert_at)
             store.save(project)
         except Exception as exc:
             return fmt_err(str(exc), "check project_id, badge_case, layout, theme_override, backdrop, and background_path")
-        return fmt_ok("Title scene added", [f"scene_id: {scene.scene_id}", f"style: {style}"], {"scene_id": scene.scene_id})
+        return fmt_ok(
+            "Title scene added",
+            [f"scene_id: {scene.scene_id}", f"style: {style}", f"position: {position}"],
+            {"scene_id": scene.scene_id, "position": position},
+        )
 
     @mcp.tool(structured_output=False)
     def demo_add_screenshot_scene(
@@ -175,6 +203,7 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         callouts: Annotated[str | None, Field(description="JSON list of {x,y,text}.")] = None,
         window_frame: Annotated[str, Field(description="macos, browser, or none.")] = "none",
         ken_burns: Annotated[str | None, Field(description="auto, or JSON {start_scale,end_scale}.")] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
     ) -> str:
         """
         Append an annotated screenshot scene.
@@ -201,14 +230,14 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 callouts=_callouts(callouts),
                 ken_burns=_burns(ken_burns),
             )
-            project.scenes.append(scene)
+            position = insert_scene(project, scene, insert_at)
             store.save(project)
         except Exception as exc:
             return fmt_err(str(exc), "check image_path and the JSON fields")
         return fmt_ok(
             "Screenshot scene added",
-            [f"scene_id: {scene.scene_id}", f"image: {relative}"],
-            {"scene_id": scene.scene_id, "image_path": relative},
+            [f"scene_id: {scene.scene_id}", f"image: {relative}", f"position: {position}"],
+            {"scene_id": scene.scene_id, "image_path": relative, "position": position},
         )
 
     @mcp.tool(structured_output=False)
@@ -226,6 +255,7 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         background_dim: Annotated[float, Field(description=_DIM)] = 0.55,
         theme_override: Annotated[str | None, Field(description=_THEME_OVERRIDE)] = None,
         backdrop: Annotated[str | None, Field(description=_BACKDROP)] = None,
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
     ) -> str:
         """
         Append a structured summary/bullet slide for both video renders and PowerPoint decks.
@@ -254,14 +284,14 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 theme_override=check_theme(theme_override),
                 backdrop=parse_json_object(backdrop, "backdrop") or None,
             )
-            project.scenes.append(scene)
+            position = insert_scene(project, scene, insert_at)
             store.save(project)
         except Exception as exc:
             return fmt_err(str(exc), "pass bullets as a JSON array of 1 to 8 strings and check badge_case and background_path")
         return fmt_ok(
             "Summary slide added",
-            [f"scene_id: {scene.scene_id}", f"bullets: {len(items)}", f"layout: {layout}"],
-            {"scene_id": scene.scene_id, "bullets": len(items)},
+            [f"scene_id: {scene.scene_id}", f"bullets: {len(items)}", f"layout: {layout}", f"position: {position}"],
+            {"scene_id": scene.scene_id, "bullets": len(items), "position": position},
         )
 
     @mcp.tool(structured_output=False)

@@ -23,6 +23,7 @@ from typing import Any
 
 from demo_studio_mcp.models import (
     RENDERER_VERSION,
+    SLIDE_TYPES,
     Brand,
     Project,
     Scene,
@@ -31,7 +32,7 @@ from demo_studio_mcp.models import (
     parse_scene,
 )
 
-HASH_EXCLUDE = {"status", "clip_path", "duration_sec", "word_timings", "content_hash", "error"}
+HASH_EXCLUDE = {"status", "clip_path", "duration_sec", "word_timings", "content_hash", "error", "line_starts", "line_durations"}
 
 
 def utc_now() -> str:
@@ -259,6 +260,13 @@ class ProjectStore:
         return path
 
 
+def insert_scene(project: Project, scene: Scene, insert_at: int | None = None) -> int:
+    """Insert a scene at a storyboard position (0 = first; None or past the end appends). Returns the position."""
+    position = len(project.scenes) if insert_at is None else max(0, min(int(insert_at), len(project.scenes)))
+    project.scenes.insert(position, scene)
+    return position
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -277,6 +285,8 @@ def scene_asset_paths(project: Project, scene: Scene) -> list[Path]:
         scene.audio_path,
         scene.transcript_path,
     ]
+    for segment in getattr(scene, "segments", None) or []:
+        relative.append(segment.video_path)
     paths = []
     for rel in relative:
         if not rel:
@@ -289,7 +299,7 @@ def scene_asset_paths(project: Project, scene: Scene) -> list[Path]:
 
 def _look(project: Project, scene: Scene) -> Any:
     """The resolved theme, so editing a custom theme file re-renders the scenes that use it."""
-    if scene.type in ("video_clip", "web_recording"):
+    if scene.type in ("video_clip", "web_recording", "multi_clip"):
         return None
     from demo_studio_mcp.themes import scene_theme
 
@@ -324,8 +334,14 @@ def content_hash(
             settings.scene_padding_before_sec,
             settings.scene_padding_after_sec,
             settings.min_scene_duration_sec,
+            settings.line_gap_sec,
+            settings.narration_mode,
         ],
     }
+    if scene.type in SLIDE_TYPES or scene.type == "hero":
+        from demo_studio_mcp.slides import chapter_label
+
+        blob["header"] = [settings.kicker, chapter_label(project, scene)]
     if scene.type == "flow":
         blob["show_step_captions"] = show_step_captions
     raw = json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str)

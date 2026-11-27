@@ -114,6 +114,9 @@ class PureLogicTests(unittest.TestCase):
         self.assertIn("normalize=0", graph)
         plain = build_clip_audio_mix(7.5, 400, False)
         self.assertNotIn("[1:a]", plain)
+        self.assertNotIn("volume=", plain)
+        quiet = build_clip_audio_mix(9.7, 0, False, volume=0.55, fade_out_sec=0.6)
+        self.assertIn("volume=0.550,afade=t=out:st=9.100:d=0.600,apad", quiet)
 
     def test_title_html_marks_static_frames_and_keeps_badge_case(self):
         created = server.demo_create_project(name="Badge", fps=24, resolution="1280x720")

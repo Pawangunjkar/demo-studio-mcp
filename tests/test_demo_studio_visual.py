@@ -67,8 +67,8 @@ def _need_media(test: unittest.TestCase) -> None:
         test.skipTest("Playwright Chromium is not installed")
 
 
-def _fake_speech(provider, text: str, voice: str, out_path: Path):
-    del provider, voice
+def _fake_speech(provider, text: str, voice: str, out_path: Path, prosody: dict | None = None):
+    del provider, voice, prosody
     ffmpeg = resolve_ffmpeg()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -392,7 +392,7 @@ class VisualTests(unittest.TestCase):
         payload = _json_block(result)
         out = Path(payload["mp4"]).parent
         names = sorted(path.name for path in out.iterdir() if path.is_file())
-        expect = sorted([Path(payload["mp4"]).name, Path(payload["srt"]).name])
+        expect = sorted([Path(payload["mp4"]).name, Path(payload["srt"]).name, Path(payload["timeline"]).name])
         self.assertEqual(names, expect, names)
         work = Path(self.server._store.load(project_id).folder) / "scenes" / "_compose"
         leftover = [path.name for path in work.rglob("*")] if work.exists() else []

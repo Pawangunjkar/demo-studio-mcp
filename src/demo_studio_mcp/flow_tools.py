@@ -138,6 +138,7 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
         ] = None,
         background_dim: Annotated[float, Field(description="Theme-colour cover over the background, 0 to 0.95.")] = 0.55,
         backdrop: Annotated[str | None, Field(description='Optional JSON backdrop override, e.g. {"style": "grid", "animated": true}.')] = None,
+        insert_at: Annotated[int | None, Field(description="Storyboard position: 0 = first scene. Omit to append at the end.")] = None,
     ) -> str:
         """
         Append a flow diagram scene.
@@ -176,13 +177,15 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
                 background_dim=background_dim,
                 backdrop=extra,
             )
-            project.scenes.append(scene)
+            from demo_studio_mcp.project_store import insert_scene
+
+            position = insert_scene(project, scene, insert_at)
             store.save(project)
         except Exception as exc:
             return fmt_err(str(exc), "check project_id and the flow spec")
-        lines = [f"scene_id: {scene.scene_id}", f"nodes: {len(spec.nodes)}"]
+        lines = [f"scene_id: {scene.scene_id}", f"nodes: {len(spec.nodes)}", f"position: {position}"]
         lines.extend(warnings)
-        payload = {"scene_id": scene.scene_id, "warnings": warnings}
+        payload = {"scene_id": scene.scene_id, "warnings": warnings, "position": position}
         if warnings:
             return fmt_warn("Flow scene added with warnings", lines, payload)
         return fmt_ok("Flow scene added", lines, payload)

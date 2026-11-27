@@ -195,10 +195,15 @@ def build_video_clip_filter(
     return video + ";\n" + audio
 
 
-def build_clip_audio_mix(duration: float, delay_ms: int, with_narration: bool) -> str:
+def build_clip_audio_mix(duration: float, delay_ms: int, with_narration: bool, volume: float = 1.0, fade_out_sec: float = 0.0) -> str:
     """Keep a clip's own audio for the whole scene and, when narrated, duck it under the voice."""
     fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-    orig = f"[0:a]{fmt},apad=whole_dur={duration:.3f}"
+    orig = f"[0:a]{fmt}"
+    if abs(volume - 1.0) > 1e-6:
+        orig += f",volume={volume:.3f}"
+    if fade_out_sec > 0:
+        orig += f",afade=t=out:st={max(0.0, duration - fade_out_sec):.3f}:d={fade_out_sec:.3f}"
+    orig += f",apad=whole_dur={duration:.3f}"
     if not with_narration:
         return f"{orig}[aout]"
     return (
@@ -246,12 +251,13 @@ def build_xfade_script(durations: list[float], transition: str, transition_sec: 
 
 
 def build_duck_script(video_duration: float) -> str:
+    """Music under the narration, pushed down while someone speaks; loudness is normalised once, on the final mix."""
     return (
-        f"[0:a]{_LOUDNORM}[narr];\n"
+        f"[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asplit=2[narr][key];\n"
         f"[1:a]aloop=loop=-1:size=2147483647,atrim=0:{video_duration:.3f},volume=0.15,"
-        f"aformat=sample_rates=48000:channel_layouts=stereo[bg];\n"
-        f"[bg][narr]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[ducked];\n"
-        f"[narr][ducked]amix=inputs=2:duration=first:dropout_transition=0[aout]"
+        f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bg];\n"
+        f"[bg][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[ducked];\n"
+        f"[narr][ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,{_LOUDNORM}[aout]"
     )
 
 

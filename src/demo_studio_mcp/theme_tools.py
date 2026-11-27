@@ -365,8 +365,72 @@ def register_theme_tools(mcp, store: ProjectStore) -> None:
         path.unlink()
         return fmt_ok("Theme deleted", [f"name: {name}", f"projects still using it: {', '.join(users) or 'none'}"])
 
+    @mcp.tool(structured_output=False)
+    def demo_set_project_theme(
+        project_id: Annotated[str, Field(description="Project id returned by demo_create_project or demo_list_projects.")],
+        theme_path: Annotated[str | None, Field(description="JSON theme file: the full theme format (as demo_create_theme saves) or the simple brand format.")] = None,
+        theme_json: Annotated[str | None, Field(description="The same theme as inline JSON, instead of theme_path.")] = None,
+        name: Annotated[str | None, Field(description="Theme name to save it under. Default: the name in the file.")] = None,
+        overwrite: Annotated[bool, Field(description="Replace a custom theme of the same name.")] = False,
+        keep_brand: Annotated[bool, Field(description="Keep the project's brand colour overrides instead of clearing them.")] = False,
+    ) -> str:
+        """
+        Load a brand theme from a JSON file, save it to the theme library, and make it the project theme in one call.
+
+        Simple brand format: {"name": "acme", "mode": "dark",
+        "colors": {"bg": "#07070E", "text": "#F6F7FB", "muted": "#A0A4B8", "primary": "#EC008C", "secondary": "#8040FF", "accent": "#00C2FF",
+        "success": "#2ECC71", "warning": "#FDB515", "danger": "#F2665F"},
+        "gradients": {"title": ["#EC008C", "#FF5CAA"], "chip": ["#EC008C", "#8040FF"]},
+        "fonts": {"title": "C:/fonts/GOTHICB.TTF", "body": "Segoe UI"},
+        "card": {"style": "glass", "radius": 22, "fill_alpha": 0.62, "glow": true},
+        "background": {"type": "orbs", "dot_grid": true, "vignette": true, "animated": true},
+        "header": {"chapter_chip": true, "kicker": "ACME  ·  PRODUCT TOUR"},
+        "status_colors": {"ADOPTED": "success", "PILOT": "warning"}}
+
+        Example:
+            demo_set_project_theme(project_id="acme-3f9a1c", theme_path="C:/brand/acme-theme.json")
+        """
+        if bool(theme_path) == bool(theme_json):
+            return fmt_err("pass theme_path or theme_json (one of them)", "point theme_path at a .json file")
+        try:
+            project = store.load(project_id)
+            if theme_path:
+                from pathlib import Path
+
+                path = Path(theme_path).expanduser()
+                if not path.is_file():
+                    return fmt_err(f"file not found: {path}", "check theme_path")
+                data = json.loads(path.read_text(encoding="utf-8"))
+            else:
+                data = json.loads(theme_json or "")
+            from demo_studio_mcp.themes import theme_from_brand_json
+
+            spec = theme_from_brand_json(data, name)
+            saved = save_theme(spec, overwrite=overwrite)
+            settings = project.settings.model_dump(mode="json")
+            settings["theme"] = spec.name
+            if not keep_brand:
+                settings["brand"] = {}
+            project.settings = Settings.model_validate(settings)
+            store.save(project)
+        except json.JSONDecodeError as exc:
+            return fmt_err(f"the theme is not valid JSON ({exc})", "check the file")
+        except (ValueError, ValidationError) as exc:
+            return fmt_err(str(exc), "fix the named field; nothing was saved (pass overwrite=true to replace an existing theme)")
+        except Exception as exc:
+            return fmt_err(str(exc), "check project_id")
+        warnings = contrast_warnings(spec)
+        lines = [
+            f"theme: {spec.name}", f"file: {saved}", f"mode: {spec.mode}",
+            f"backdrop: {spec.backdrop.style}{' (animated)' if spec.backdrop.animated else ''}",
+            f"fonts: {', '.join(f'{role}={value}' for role, value in spec.font_files.items()) or 'CSS families'}",
+            f"brand overrides: {'kept' if keep_brand else 'cleared'}", *warnings,
+        ]
+        return (fmt_warn if warnings else fmt_ok)("Project theme set", lines, {"theme": spec.name, "file": str(saved), "warnings": warnings})
+
     from demo_studio_mcp import theme_tools as _self
 
+    _self.demo_set_project_theme = demo_set_project_theme
     _self.demo_list_themes = demo_list_themes
     _self.demo_create_theme = demo_create_theme
     _self.demo_preview_theme = demo_preview_theme

@@ -29,6 +29,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from demo_studio_mcp.models import (
     BACKDROP_STYLES,
+    COLOR_REF_PATTERN,
+    COLOR_TOKENS,
     THEME_NAME_PATTERN,
     UNSAFE_FONT,
     Backdrop,
@@ -65,6 +67,18 @@ class Palette(BaseModel):
     card: Color
     line: Color
     caption_bg: Color
+    secondary: Color | None = None
+    success: Color | None = None
+    warning: Color | None = None
+    danger: Color | None = None
+
+
+STATUS_DEFAULTS = (
+    (("ADOPT", "LIVE", "DONE", "GA", "SHIPPED", "COMPLETE", "RELEASED"), "success"),
+    (("PILOT", "BUILD", "PROGRESS", "BETA", "TRIAL", "TESTING", "WIP"), "warning"),
+    (("BLOCK", "RISK", "LATE", "AT RISK"), "danger"),
+    (("MARKET", "LAUNCH", "GO-LIVE", "ROLLOUT", "NEXT"), "secondary"),
+)
 
 
 class ThemeSpec(BaseModel):
@@ -84,6 +98,33 @@ class ThemeSpec(BaseModel):
     edge: EdgeStyle = Field(default_factory=EdgeStyle)
     packet: PacketStyle = Field(default_factory=PacketStyle)
     tags: list[str] = Field(default_factory=list, max_length=8)
+    gradient: list[Color] | None = Field(default=None, min_length=2, max_length=3)
+    chip_gradient: list[Color] | None = Field(default=None, min_length=2, max_length=3)
+    status_colors: dict[str, str] = Field(default_factory=dict)
+    card_style: Literal["glass", "solid", "outline"] = "glass"
+    card_alpha: float = Field(default=0.62, ge=0, le=1)
+    card_glow: bool = True
+    font_files: dict[Literal["heading", "body"], str] = Field(default_factory=dict)
+    kicker: str | None = Field(default=None, max_length=80)
+    chapter_chip: bool = True
+
+    @field_validator("status_colors")
+    @classmethod
+    def valid_status_colors(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 24:
+            raise ValueError("status_colors holds at most 24 entries")
+        for key, color in value.items():
+            if not re.match(COLOR_REF_PATTERN, color):
+                raise ValueError(f"status_colors[{key!r}] must be a colour or one of {', '.join(COLOR_TOKENS)}")
+        return value
+
+    @field_validator("font_files")
+    @classmethod
+    def valid_font_files(cls, value: dict[str, str]) -> dict[str, str]:
+        for role, path in value.items():
+            if not path or re.search(r"['\"()\n\r;{}<>]", path) or Path(path).suffix.lower() not in (".ttf", ".otf", ".woff", ".woff2"):
+                raise ValueError(f"font_files.{role} must be a .ttf/.otf/.woff/.woff2 path without quotes or brackets")
+        return value
 
     @field_validator("font_family", "heading_font")
     @classmethod
@@ -210,6 +251,50 @@ BUILTIN: dict[str, ThemeSpec] = {
                 "Phosphor green with scan stripes.", ["developer", "animated"],
                 font_family="mono", backdrop={"style": "stripes", "animated": True, "intensity": 0.4},
                 node={"shape": "sharp", "fill": "outline"}, edge={"dash": "dotted", "flow": True}, packet={"shape": "square"}),
+        _preset("amdocs-aos", "Amdocs aOS", "dark",
+                {**_p("#07070E", "#12121F", "#F6F7FB", "#A0A4B8", "#EC008C", "#00C2FF", "#12121F", "#2A2A40", "rgba(7, 7, 14, 0.86)"),
+                 "secondary": "#8040FF", "success": "#2ECC71", "warning": "#FDB515", "danger": "#F2665F"},
+                "Near-black with drifting magenta and violet orbs, glass cards, Century Gothic titles.", ["brand", "animated", "premium"],
+                font_family="'Segoe UI', 'Segoe UI Variable Text', Arial, sans-serif",
+                heading_font="'Century Gothic', Futura, 'Segoe UI', sans-serif", corner_radius=22, title_layout="left",
+                backdrop={"style": "orbs", "animated": True, "intensity": 0.6, "colors": ["#EC008C", "#8040FF", "#F2665F"],
+                          "dot_grid": True, "vignette": True},
+                node={"fill": "glass"}, edge={"flow": True},
+                gradient=["#EC008C", "#FF5CAA"], chip_gradient=["#EC008C", "#8040FF"],
+                status_colors={"ADOPTED": "success", "PILOT": "warning", "JANUARY": "primary", "MARKET": "secondary"}),
+        _preset("executive-light", "Executive Light", "light",
+                {**_p("#F7F8FB", "#EEF1F7", "#101828", "#475467", "#1D4ED8", "#0E7490", "#FFFFFF", "#E4E7EC", "rgba(255, 255, 255, 0.92)"),
+                 "secondary": "#7C3AED", "success": "#039855", "warning": "#B54708", "danger": "#D92D20"},
+                "Calm white boardroom slides, solid cards, soft orbs.", ["business", "light"],
+                heading_font="'Segoe UI Semibold', 'Segoe UI', Arial, sans-serif", corner_radius=14, title_layout="left",
+                backdrop={"style": "orbs", "intensity": 0.25, "dot_grid": True},
+                card_style="solid", card_alpha=1, card_glow=False, gradient=["#1D4ED8", "#7C3AED"]),
+        _preset("telco-blue", "Telco Blue", "dark",
+                {**_p("#031027", "#06204A", "#EAF2FF", "#93A9CC", "#0066FF", "#00D1FF", "#0A1E40", "#1B3A6B", "rgba(3, 16, 39, 0.86)"),
+                 "secondary": "#6B5BFF", "success": "#22C55E", "warning": "#FBBF24", "danger": "#F87171"},
+                "Deep network blue with cyan light.", ["business", "animated"],
+                corner_radius=18, backdrop={"style": "orbs", "animated": True, "intensity": 0.5,
+                                            "colors": ["#0066FF", "#00D1FF", "#6B5BFF"], "dot_grid": True, "vignette": True},
+                node={"fill": "glass"}, gradient=["#00D1FF", "#0066FF"], chip_gradient=["#0066FF", "#6B5BFF"]),
+        _preset("neon-dark", "Neon Dark", "dark",
+                {**_p("#05010F", "#0E0526", "#F7F3FF", "#B4A7D6", "#FF00C8", "#00F5FF", "#120A2A", "#33215E", "rgba(5, 1, 15, 0.88)"),
+                 "secondary": "#9D4DFF", "success": "#39FF88", "warning": "#FFE14D", "danger": "#FF4D6D"},
+                "Hot magenta and cyan glow on black.", ["bold", "animated"],
+                corner_radius=20, backdrop={"style": "orbs", "animated": True, "intensity": 0.75, "dot_grid": True, "vignette": True},
+                node={"fill": "outline", "border_width": 2}, edge={"flow": True}, gradient=["#FF00C8", "#00F5FF"]),
+        _preset("minimal-mono", "Minimal Mono", "dark",
+                {**_p("#0E0E10", "#18181B", "#FAFAFA", "#A1A1AA", "#FAFAFA", "#D4D4D8", "#18181B", "#3F3F46", "rgba(14, 14, 16, 0.88)"),
+                 "secondary": "#A1A1AA", "success": "#86EFAC", "warning": "#FCD34D", "danger": "#FCA5A5"},
+                "Black and white, outlined cards, no glow.", ["neutral"],
+                corner_radius=12, backdrop={"style": "dots", "intensity": 0.2},
+                node={"fill": "outline"}, card_style="outline", card_glow=False, gradient=["#FFFFFF", "#A1A1AA"]),
+        _preset("corporate-gradient", "Corporate Gradient", "dark",
+                {**_p("#0B1437", "#1B1F5E", "#F5F7FF", "#AEB8E0", "#4F7CFF", "#22D3EE", "#141B4A", "#2B3578", "rgba(11, 20, 55, 0.86)"),
+                 "secondary": "#A855F7", "success": "#34D399", "warning": "#FBBF24", "danger": "#F87171"},
+                "Navy to purple sweep, left-aligned titles.", ["business", "animated"],
+                corner_radius=18, title_layout="left",
+                backdrop={"style": "gradient", "animated": True, "intensity": 0.55, "angle": 120, "vignette": True},
+                gradient=["#4F7CFF", "#A855F7"], chip_gradient=["#4F7CFF", "#22D3EE"]),
     )
 }
 
@@ -499,6 +584,10 @@ def css_variables(spec: ThemeSpec, brand: Brand | None = None) -> dict[str, str]
     dark = spec.mode == "dark"
     primary = palette["primary"]
     on_primary = "#FFFFFF" if contrast("#FFFFFF", primary) >= contrast("#0B1020", primary) else "#0B1020"
+    secondary = palette.get("secondary") or _shift_hue(primary, 40)
+    gradient = spec.gradient or [primary, palette["accent"]]
+    chip = spec.chip_gradient or [primary, secondary]
+    alpha = spec.card_alpha if spec.card_style != "outline" else 0.0
     return {
         "--bg": palette["bg"],
         "--bg2": palette["bg2"],
@@ -506,6 +595,10 @@ def css_variables(spec: ThemeSpec, brand: Brand | None = None) -> dict[str, str]
         "--muted": palette["muted"],
         "--primary": palette["primary"],
         "--accent": palette["accent"],
+        "--secondary": secondary,
+        "--success": palette.get("success") or ("#22C55E" if dark else "#15803D"),
+        "--warning": palette.get("warning") or ("#F59E0B" if dark else "#B45309"),
+        "--danger": palette.get("danger") or ("#EF4444" if dark else "#B91C1C"),
         "--card": palette["card"],
         "--line": palette["line"],
         "--caption-bg": palette["caption_bg"],
@@ -513,7 +606,50 @@ def css_variables(spec: ThemeSpec, brand: Brand | None = None) -> dict[str, str]
         "--radius": f"{spec.corner_radius:g}px",
         "--glass-stroke": "rgba(255, 255, 255, 0.18)" if dark else "rgba(15, 23, 42, 0.14)",
         "--shadow": "rgba(0, 0, 0, 0.45)" if dark else "rgba(15, 23, 42, 0.16)",
+        "--grad-a": gradient[0],
+        "--grad-b": gradient[-1],
+        "--chip-a": chip[0],
+        "--chip-b": chip[-1],
+        "--card-fill": _rgba(palette["card"], alpha),
+        "--card-border": ("rgba(255, 255, 255, 0.16)" if dark else "rgba(15, 23, 42, 0.12)") if spec.card_style != "outline" else palette["line"],
+        "--card-glow": "1" if spec.card_glow else "0",
+        "--card-blur": "14px" if spec.card_style == "glass" else "0px",
     }
+
+
+def _shift_hue(color: str, degrees: float) -> str:
+    h, light, s = colorsys.rgb_to_hls(*_rgb(color))
+    return _hls(h * 360 + degrees, light, s)
+
+
+def status_color(spec: ThemeSpec, status: str | None) -> str | None:
+    """Theme token or colour for a status label: the theme's status_colors first, then common words."""
+    text = (status or "").upper()
+    if not text:
+        return None
+    for key, value in spec.status_colors.items():
+        if key.upper() in text:
+            return value
+    for words, token in STATUS_DEFAULTS:
+        if any(word in text for word in words):
+            return token
+    return None
+
+
+def font_faces(spec: ThemeSpec) -> tuple[str, str | None, str | None]:
+    """@font-face rules for the theme's font files, and the family names to put first for headings and body."""
+    rules, heading, body = [], None, None
+    for role, path in spec.font_files.items():
+        file = Path(path).expanduser()
+        if not file.is_file():
+            continue
+        family = f"ds-{role}"
+        rules.append(f"@font-face {{ font-family: '{family}'; src: url('{file.resolve().as_uri()}'); font-display: block; }}")
+        if role == "heading":
+            heading = f"'{family}'"
+        else:
+            body = f"'{family}'"
+    return "\n".join(rules), heading, body
 
 
 @dataclass
@@ -525,6 +661,8 @@ class SceneTheme:
     backdrop: dict[str, Any]
     flow_style: dict[str, Any]
     title_layout: str
+    font_faces: str = ""
+    kicker: str | None = None
 
     def fingerprint(self) -> dict[str, Any]:
         return {
@@ -534,6 +672,10 @@ class SceneTheme:
             "backdrop": self.backdrop,
             "flow_style": self.flow_style,
             "title_layout": self.title_layout,
+            "font_faces": self.font_faces,
+            "kicker": self.kicker,
+            "status": self.spec.status_colors,
+            "chapter_chip": self.spec.chapter_chip,
         }
 
 
@@ -548,8 +690,13 @@ def scene_theme(project, scene=None) -> SceneTheme:
     override = getattr(scene, "theme_override", None) if scene is not None else None
     spec = resolve_theme(override or settings.theme)
     css = css_variables(spec, None if override else settings.brand)
+    faces, heading_face, body_face = font_faces(spec)
     font = expand_font(settings.font_family) or expand_font(spec.font_family) or DEFAULT_FONT
     heading = expand_font(spec.heading_font) or font
+    if body_face and not settings.font_family:
+        font = f"{body_face}, {font}"
+    if heading_face:
+        heading = f"{heading_face}, {heading}"
     backdrop = spec.backdrop.model_dump()
     flow_style = {"node": spec.node.model_dump(), "edge": spec.edge.model_dump(), "packet": spec.packet.model_dump()}
     if not override:
@@ -569,6 +716,8 @@ def scene_theme(project, scene=None) -> SceneTheme:
         backdrop=backdrop,
         flow_style=flow_style,
         title_layout=layout or spec.title_layout,
+        font_faces=faces,
+        kicker=settings.kicker or spec.kicker,
     )
 
 
@@ -576,7 +725,10 @@ def backdrop_payload(theme: SceneTheme, width: int, height: int) -> dict[str, An
     """Backdrop settings for the templates, with default colours filled in from the palette."""
     payload = dict(theme.backdrop)
     if not payload.get("colors"):
-        payload["colors"] = [theme.css["--primary"], theme.css["--accent"], theme.css["--bg2"]]
+        if payload.get("style") == "orbs":
+            payload["colors"] = [theme.css["--primary"], theme.css["--secondary"], theme.css["--accent"]]
+        else:
+            payload["colors"] = [theme.css["--primary"], theme.css["--accent"], theme.css["--bg2"]]
     payload["colors"] = (payload["colors"] * 3)[:3]
     payload["bg"] = theme.css["--bg"]
     payload["mode"] = theme.spec.mode
@@ -587,6 +739,93 @@ def backdrop_payload(theme: SceneTheme, width: int, height: int) -> dict[str, An
 
 def is_animated(payload: dict[str, Any]) -> bool:
     return bool(payload.get("animated")) and payload.get("style") not in ("solid", "noise")
+
+
+FONT_FILE_EXTS = (".ttf", ".otf", ".woff", ".woff2")
+
+
+def theme_from_brand_json(data: dict[str, Any], name: str | None = None) -> ThemeSpec:
+    """Build a theme from either the full ThemeSpec format or the simple brand format.
+
+    Simple format keys: colors {bg, text, muted, primary, secondary, accent, success, warning, danger, ...},
+    gradients {title: [a, b], chip: [a, b]}, fonts {title, body} as TTF paths or CSS families,
+    card {style, radius, fill_alpha, glow}, background {type, orbs/colors, dot_grid, vignette, animated, intensity},
+    header {chapter_chip, kicker}, status_colors {"ADOPTED": "success"}, mode, label, description.
+    """
+    if not isinstance(data, dict):
+        raise ValueError("a theme file must hold a JSON object")
+    theme_name = name or data.get("name")
+    if not theme_name:
+        raise ValueError("the theme needs a name (in the file or as the name argument)")
+    if "palette" in data:
+        return ThemeSpec.model_validate({**data, "name": theme_name, "label": data.get("label") or theme_name.replace("-", " ").title()})
+    colors = dict(data.get("colors") or {})
+    if not colors.get("primary"):
+        raise ValueError("colors.primary is required")
+    bg = colors.get("bg") or colors.get("background")
+    mode = data.get("mode") or ("light" if bg and contrast(bg, "#000000") > contrast(bg, "#FFFFFF") else "dark")
+    base = generate_theme(theme_name, colors["primary"], mode)
+    palette = base.palette.model_dump()
+    if bg:
+        colors["bg"] = bg
+    palette.update({key: value for key, value in colors.items() if key in Palette.model_fields and value})
+    if bg and "bg2" not in colors:
+        palette["bg2"] = _shift_light(bg, 0.05 if mode == "dark" else -0.04)
+    if bg and "card" not in colors:
+        palette["card"] = _shift_light(bg, 0.06 if mode == "dark" else 0.02)
+    if bg and "caption_bg" not in colors:
+        palette["caption_bg"] = _rgba(bg, 0.86)
+    gradients = data.get("gradients") or {}
+    fonts = data.get("fonts") or {}
+    font_files: dict[str, str] = {}
+    families: dict[str, str] = {}
+    for role, key in (("heading", "title"), ("body", "body")):
+        value = fonts.get(key) or fonts.get(role)
+        if not value:
+            continue
+        if Path(str(value)).suffix.lower() in FONT_FILE_EXTS:
+            font_files[role] = str(value)
+        else:
+            families[role] = str(value)
+    card = data.get("card") or {}
+    alpha = float(card.get("fill_alpha", 0.62))
+    background = data.get("background") or {}
+    backdrop = {
+        "style": background.get("type") or background.get("style") or "orbs",
+        "colors": background.get("orbs") or background.get("colors") or [],
+        "dot_grid": bool(background.get("dot_grid", False)),
+        "vignette": bool(background.get("vignette", False)),
+        "animated": bool(background.get("animated", True)),
+        "intensity": float(background.get("intensity", 0.6)),
+    }
+    header = data.get("header") or {}
+    return ThemeSpec(
+        name=theme_name,
+        label=str(data.get("label") or theme_name.replace("-", " ").title())[:60],
+        description=str(data.get("description") or "Imported brand theme.")[:240],
+        mode=mode,
+        palette=Palette(**palette),
+        font_family=families.get("body"),
+        heading_font=families.get("heading"),
+        corner_radius=float(card.get("radius", 18)),
+        title_layout=data.get("title_layout", "left"),
+        backdrop=Backdrop.model_validate(backdrop),
+        gradient=gradients.get("title"),
+        chip_gradient=gradients.get("chip"),
+        status_colors=data.get("status_colors") or {},
+        card_style=card.get("style", "glass"),
+        card_alpha=alpha / 255 if alpha > 1 else alpha,
+        card_glow=bool(card.get("glow", True)),
+        font_files=font_files,
+        kicker=header.get("kicker"),
+        chapter_chip=bool(header.get("chapter_chip", True)),
+        tags=["custom", "brand"],
+    )
+
+
+def _shift_light(color: str, amount: float) -> str:
+    h, light, s = colorsys.rgb_to_hls(*_rgb(color))
+    return _hls(h * 360, light + amount, s)
 
 
 def catalog() -> list[dict[str, Any]]:

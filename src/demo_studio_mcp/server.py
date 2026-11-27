@@ -42,7 +42,9 @@ from demo_studio_mcp.prompts_resources import register_prompts_resources
 from demo_studio_mcp.recording_tools import register_recording_tools
 from demo_studio_mcp.render_jobs import JobManager
 from demo_studio_mcp.render_tools import register_render_tools
+from demo_studio_mcp.review_tools import register_review_tools
 from demo_studio_mcp.scene_tools import register_scene_tools
+from demo_studio_mcp.slide_tools import register_slide_tools
 from demo_studio_mcp.theme_tools import parse_json_object, register_theme_tools
 from demo_studio_mcp.themes import resolve_theme
 from demo_studio_mcp.tts_engine import (
@@ -60,7 +62,11 @@ mcp = MCPServer(
         "Demo Studio MCP Server — plan, animate, narrate and render software demo videos. "
         "Run demo_check_environment first. Create a project with demo_create_project, add scenes "
         "with the demo_add_* tools, preview with demo_preview_frame, then call demo_render_project "
-        "and poll demo_get_render_status. All tools take project_id; ids come from demo_list_projects."
+        "and poll demo_get_render_status. All tools take project_id; ids come from demo_list_projects. "
+        "Slide templates: demo_add_hero_scene, demo_add_demo_split_scene (app window with live video), "
+        "demo_add_story_scene, demo_add_timeline_scene, demo_add_process_kpi_scene, demo_add_multi_clip_scene. "
+        "Use narration_mode='lines' with {sentence, frac} anchors to sync animation to speech, render with draft=true "
+        "first, then check the result with demo_contact_sheet and demo_verify_render."
     ),
 )
 
@@ -74,12 +80,16 @@ register_flow_tools(mcp, _store)
 register_recording_tools(mcp, _store)
 register_render_tools(mcp, _store, _jobs)
 register_theme_tools(mcp, _store)
+register_slide_tools(mcp, _store)
+register_review_tools(mcp, _store)
 register_prompts_resources(mcp, _store)
 
 from demo_studio_mcp import flow_tools as _flow_tools
 from demo_studio_mcp import recording_tools as _recording_tools
 from demo_studio_mcp import render_tools as _render_tools
+from demo_studio_mcp import review_tools as _review_tools
 from demo_studio_mcp import scene_tools as _scene_tools
+from demo_studio_mcp import slide_tools as _slide_tools
 from demo_studio_mcp import theme_tools as _theme_tools
 
 demo_add_title_scene = _scene_tools.demo_add_title_scene
@@ -102,6 +112,19 @@ demo_list_themes = _theme_tools.demo_list_themes
 demo_create_theme = _theme_tools.demo_create_theme
 demo_preview_theme = _theme_tools.demo_preview_theme
 demo_delete_theme = _theme_tools.demo_delete_theme
+demo_set_project_theme = _theme_tools.demo_set_project_theme
+demo_add_hero_scene = _slide_tools.demo_add_hero_scene
+demo_add_demo_split_scene = _slide_tools.demo_add_demo_split_scene
+demo_add_story_scene = _slide_tools.demo_add_story_scene
+demo_add_timeline_scene = _slide_tools.demo_add_timeline_scene
+demo_add_process_kpi_scene = _slide_tools.demo_add_process_kpi_scene
+demo_add_multi_clip_scene = _slide_tools.demo_add_multi_clip_scene
+demo_add_scene = _slide_tools.demo_add_scene
+demo_duplicate_scene = _slide_tools.demo_duplicate_scene
+demo_export_storyboard = _slide_tools.demo_export_storyboard
+demo_import_storyboard = _slide_tools.demo_import_storyboard
+demo_contact_sheet = _review_tools.demo_contact_sheet
+demo_verify_render = _review_tools.demo_verify_render
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _THEME = (
@@ -399,6 +422,13 @@ def demo_update_project_settings(
     scene_padding_before_sec: Annotated[float | None, Field(description="Silence before narration starts, 0 to 5 seconds.")] = None,
     scene_padding_after_sec: Annotated[float | None, Field(description="Hold after narration ends, 0 to 5 seconds.")] = None,
     min_scene_duration_sec: Annotated[float | None, Field(description="Shortest scene, 0.5 to 30 seconds.")] = None,
+    narration_mode: Annotated[str | None, Field(description="scene: one TTS call per scene. lines: one call per sentence with silence trimmed, so animations can anchor to sentences.")] = None,
+    line_gap_sec: Annotated[float | None, Field(description="Pause between sentences in lines mode, 0 to 5 seconds.")] = None,
+    pronunciations: Annotated[str | None, Field(description='JSON map applied to all narration before TTS, e.g. {"CES": "C E S", "SQL": "sequel"}. \'{}\' clears it.')] = None,
+    voice_rate: Annotated[str | None, Field(description="Speaking rate for every scene, e.g. +5% or -10%.")] = None,
+    voice_pitch: Annotated[str | None, Field(description="Voice pitch for every scene, e.g. +0Hz or -2Hz.")] = None,
+    voice_volume: Annotated[str | None, Field(description="Voice volume for every scene, e.g. +0% or -5%.")] = None,
+    kicker: Annotated[str | None, Field(description="Small label at the top right of slide headers, e.g. 'ACME  ·  PRODUCT TOUR'. 'theme' uses the theme's kicker.")] = None,
 ) -> str:
     """
     Change project-wide look and timing: theme, brand colours, font, default voice, fps, transition, and padding.
@@ -486,6 +516,30 @@ def demo_update_project_settings(
             target = target[part]
         target[path[-1]] = value
         changed.append(name)
+    if narration_mode is not None:
+        if narration_mode not in ("scene", "lines"):
+            return fmt_err("narration_mode must be scene or lines", "use lines for sentence-anchored animation")
+        data["narration_mode"] = narration_mode
+        changed.append("narration_mode")
+    if line_gap_sec is not None:
+        data["line_gap_sec"] = line_gap_sec
+        changed.append("line_gap_sec")
+    if pronunciations is not None:
+        try:
+            parsed = parse_json_object(pronunciations, "pronunciations") if pronunciations.strip().lower() != _RESET else {}
+        except ValueError as exc:
+            return fmt_err(str(exc), 'pass a JSON object such as {"CES": "C E S"}')
+        if any(not isinstance(value, str) for value in parsed.values()):
+            return fmt_err("every pronunciation must be a string", 'for example {"SQL": "sequel"}')
+        data["pronunciations"] = parsed
+        changed.append("pronunciations")
+    for name, value in (("voice_rate", voice_rate), ("voice_pitch", voice_pitch), ("voice_volume", voice_volume)):
+        if value is not None:
+            data[name] = value.strip()
+            changed.append(name)
+    if kicker is not None:
+        data["kicker"] = None if kicker.strip().lower() in (_RESET, "") else kicker.strip()
+        changed.append("kicker")
     if not changed:
         return fmt_err("nothing to change", "pass at least one setting")
     try:
@@ -506,6 +560,9 @@ def demo_update_project_settings(
         f"default_voice: {settings.default_voice}",
         f"fps: {settings.fps}",
         f"transition: {settings.transition.type} {settings.transition.duration_sec}s",
+        f"narration: {settings.narration_mode} mode, gap {settings.line_gap_sec}s, voice {settings.voice_rate} {settings.voice_pitch} {settings.voice_volume}",
+        f"pronunciations: {len(settings.pronunciations)}",
+        f"kicker: {settings.kicker or 'theme default'}",
     ]
     return fmt_ok("Project settings updated", lines, {"changed": changed, "settings": settings.model_dump(mode="json")})
 

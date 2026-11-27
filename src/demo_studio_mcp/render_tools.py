@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import shutil
 import threading
@@ -21,7 +22,7 @@ from typing import Annotated
 
 from mcp.server.mcpserver import Context
 from mcp_types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from demo_studio_mcp.binaries import probe_duration, probe_media
 from demo_studio_mcp.ffmpeg_composer import (
@@ -43,13 +44,27 @@ from demo_studio_mcp.flow_renderer import (
     capture_html_png,
     capture_html_to_mp4,
     render_flow_html,
+    render_slide_html,
     render_summary_html,
     render_title_html,
 )
-from demo_studio_mcp.models import FlowScene, Project, RenderJob, ScreenshotScene, SummaryScene, TitleScene, VideoClipScene, WebRecordingScene, WordTiming
+from demo_studio_mcp.models import (
+    PAGE_TYPES,
+    FlowScene,
+    Project,
+    RenderJob,
+    ScreenshotScene,
+    StepAt,
+    SummaryScene,
+    TitleScene,
+    VideoClipScene,
+    WebRecordingScene,
+    WordTiming,
+)
 from demo_studio_mcp.pptx_exporter import export_presentation
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, content_hash, data_root, fmt_err, fmt_ok, inside
 from demo_studio_mcp.screenshot_animator import render_screenshot_html
+from demo_studio_mcp.slides import scene_underlay
 from demo_studio_mcp.subtitles import (
     Cue,
     align_words_to_script,
@@ -61,7 +76,19 @@ from demo_studio_mcp.subtitles import (
     write_srt,
     write_vtt,
 )
-from demo_studio_mcp.tts_engine import get_provider, scene_duration, shift_timings, synthesize_to_file
+from demo_studio_mcp.narration import (
+    anchor_time,
+    apply_pronunciations,
+    line_clock,
+    lines_end,
+    narration_units,
+    prepare_lines,
+    prosody,
+    scene_voice,
+    spacing,
+    uses_lines,
+)
+from demo_studio_mcp.tts_engine import DEFAULT_PROSODY, get_provider, scene_duration, shift_timings, synthesize_to_file
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
@@ -121,6 +148,13 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             width, height = project.settings.resolution
             if isinstance(scene, (VideoClipScene, WebRecordingScene)):
                 _preview_footage(project, scene, duration, timestamp_sec, png)
+            elif scene.type == "multi_clip":
+                _preview_still(scene_underlay(project, scene, duration, folder), timestamp_sec, duration, png)
+            elif scene.type in PAGE_TYPES:
+                underlay = scene_underlay(project, scene, duration, folder)
+                html = render_slide_html(project, scene, duration, folder, transparent=underlay is not None, has_video=underlay is not None)
+                issues = capture_html_png(html, png, width, height, timestamp_sec, background_video=underlay) or []
+                notes += [f"layout: {issue}" for issue in issues]
             else:
                 video_bg = background_video(project, scene)
                 html = _html_for(project, scene, duration, folder, show_step_captions=not burn_subtitles, transparent=video_bg is not None)
@@ -147,6 +181,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         async_mode: Annotated[bool, Field(description="Return a job id immediately when true.")] = True,
         overwrite: Annotated[bool, Field(description="Allow replacing an output that already exists.")] = False,
         write_vtt: Annotated[bool, Field(description="Also write a WebVTT sidecar.")] = False,
+        draft: Annotated[bool, Field(description="Fast check render: half resolution at 15 fps, saved as ...-draft.mp4. The project settings and full-quality cache are untouched.")] = False,
         ctx: Context | None = None,
     ) -> str:
         """
@@ -185,6 +220,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             bg_music_path=music,
             write_vtt=write_vtt,
             overwrite=overwrite,
+            draft=draft,
         )
         if async_mode:
             busy = jobs.active_renders()
@@ -231,7 +267,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             jobs.release_sync_slot(project.project_id)
         return fmt_ok(
             "Render finished",
-            [f"mp4: {result['mp4']}", f"srt: {result['srt']}", f"cached: {result['cached']}", f"rendered: {result['rendered']}"],
+            [f"mp4: {result['mp4']}", f"srt: {result['srt']}", f"timeline: {result.get('timeline')}", f"cached: {result['cached']}", f"rendered: {result['rendered']}"],
             result,
         )
 
@@ -264,6 +300,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             f"rendered: {job.scenes_rendered}",
             f"mp4: {job.output_mp4 or '-'}",
             f"srt: {job.output_srt or '-'}",
+            f"timeline: {job.output_timeline or '-'}",
             f"error: {job.error or '-'}",
             f"log: {job.log_path or '-'}",
         ]
@@ -350,9 +387,46 @@ def scene_workers() -> int:
     return max(1, min(3, (os.cpu_count() or 2) // 4))
 
 
+DRAFT_FPS = 15
+DRAFT_LONG_SIDE = 960
+NARRATION_FIELDS = ("narration_source", "audio_path", "word_timings", "line_starts", "line_durations")
+
+
+def draft_project(project: Project) -> Project:
+    """A copy at half resolution (long side 960) and 15 fps, for a quick check render."""
+    width, height = project.settings.resolution
+    scale = DRAFT_LONG_SIDE / max(width, height)
+    size = (max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2))
+    settings = project.settings.model_copy(update={"resolution": size, "fps": DRAFT_FPS})
+    return project.model_copy(update={"settings": settings, "scenes": [scene.model_copy(deep=True) for scene in project.scenes]}, deep=False)
+
+
+class DraftStore:
+    """Saves of a draft render keep the synthesized narration but never the draft resolution, clips, or durations."""
+
+    def __init__(self, store: ProjectStore, real: Project):
+        self.store = store
+        self.real = real
+
+    def save(self, draft: Project) -> None:
+        by_id = {scene.scene_id: scene for scene in draft.scenes}
+        for scene in self.real.scenes:
+            source = by_id.get(scene.scene_id)
+            if source is not None:
+                for name in NARRATION_FIELDS:
+                    setattr(scene, name, getattr(source, name))
+        self.store.save(self.real)
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
+
+
 def render_storyboard(project: Project, store: ProjectStore, job: RenderJob, progress, cancel) -> dict:
     if not project.scenes:
         raise RuntimeError("the project has no scenes")
+    if job.draft:
+        store = DraftStore(store, project)
+        project = draft_project(project)
     lock = threading.Lock()
     high = [0.0]
 
@@ -490,7 +564,7 @@ def clip_speed(project: Project, scene: VideoClipScene, audio: float | None = No
     raw = clip_source_seconds(project, scene)
     if not raw or audio <= 0:
         return scene.speed
-    target = scene_duration(project.settings, audio, 0)
+    target = _narration_target(project, scene, audio)
     return round(min(4.0, max(0.25, raw / target)), 4)
 
 
@@ -509,11 +583,27 @@ def plan_duration(project: Project, scene) -> float:
     return base
 
 
+def _narration_target(project: Project, scene, audio: float) -> float:
+    """How long the narration needs: lines mode ends tail_sec after the last line; otherwise padding + audio + padding."""
+    if uses_lines(project, scene):
+        _lead, _gap, tail = spacing(project, scene)
+        end = lines_end(scene)
+        if not end:
+            starts, durations = line_clock(project, scene)
+            end = starts[-1] + durations[-1] if starts else 0.0
+        return max(project.settings.min_scene_duration_sec, round(end + tail, 3))
+    return scene_duration(project.settings, audio, 0)
+
+
 def _planned_without_footage(project: Project, scene) -> float:
     settings = project.settings
     audio = _audio_seconds(project, scene)
-    last = _last_step(scene, audio)
+    last = _last_step(project, scene, audio)
     requested = getattr(scene, "requested_duration_sec", None) or 0
+    if not requested and not scene.narration_script and getattr(scene, "segments", None):
+        requested = sum(segment.end_sec - segment.start_sec for segment in scene.segments)
+    if uses_lines(project, scene):
+        return max(_narration_target(project, scene, audio), last, requested)
     if scene.narration_source == "imported" and scene.transcript_path and not scene.audio_path:
         cues = _read_cues(project, scene)
         if cues:
@@ -528,6 +618,7 @@ def _planned_without_footage(project: Project, scene) -> float:
 def _prepare_audio(project, scene, provider, voice: str, provider_name: str) -> None:
     settings = project.settings
     if scene.narration_source == "imported":
+        scene.line_starts, scene.line_durations = [], []
         if scene.transcript_path and not scene.word_timings:
             cues = _read_cues(project, scene)
             scene.word_timings = [
@@ -540,12 +631,21 @@ def _prepare_audio(project, scene, provider, voice: str, provider_name: str) -> 
         return
     if not scene.narration_script:
         scene.narration_source = "none"
+        scene.line_starts, scene.line_durations = [], []
         return
-    script_hash = hashlib.sha256(f"{voice}|{provider_name}|{scene.narration_script}".encode("utf-8")).hexdigest()[:12]
+    if uses_lines(project, scene):
+        prepare_lines(project, scene, provider, voice, provider_name)
+        return
+    scene.line_starts, scene.line_durations = [], []
+    voice = scene_voice(project, scene, voice)
+    style = prosody(project, scene)
+    spoken = apply_pronunciations(scene.narration_script, settings.pronunciations)
+    style_key = "" if style == DEFAULT_PROSODY else f"|{style['rate']}|{style['pitch']}|{style['volume']}"
+    script_hash = hashlib.sha256(f"{voice}|{provider_name}|{spoken}{style_key}".encode("utf-8")).hexdigest()[:12]
     relative = f"audio/{scene.scene_id}-{script_hash}.mp3"
     path = Path(project.folder) / relative
     if not path.is_file():
-        words = synthesize_to_file(provider, scene.narration_script, voice, path)
+        words = synthesize_to_file(provider, spoken, voice, path, style)
         scene.word_timings = shift_timings(align_words_to_script(scene.narration_script, words), settings.scene_padding_before_sec)
     elif not scene.word_timings:
         duration = probe_duration(path)
@@ -583,7 +683,16 @@ def _render_scene(project, scene, dest: Path, voice: str, cancel, frame_progress
             progress=frame_progress,
             background_video=video_bg,
         )
-        _mux(silent, _audio_file(project, scene), dest, duration, project.settings.scene_padding_before_sec, log)
+        _mux(silent, _audio_file(project, scene), dest, duration, audio_delay(project, scene), log)
+    elif scene.type in PAGE_TYPES:
+        underlay = scene_underlay(project, scene, duration, folder)
+        html = render_slide_html(project, scene, duration, folder, transparent=underlay is not None, has_video=underlay is not None)
+        silent = folder / "silent.mp4"
+        capture_html_to_mp4(html, silent, width, height, fps, duration, log, cancel=cancel, progress=frame_progress, background_video=underlay)
+        _mux(silent, _audio_file(project, scene), dest, duration, audio_delay(project, scene), log)
+    elif scene.type == "multi_clip":
+        underlay = scene_underlay(project, scene, duration, folder)
+        _mux(underlay, _audio_file(project, scene), dest, duration, audio_delay(project, scene), log)
     elif isinstance(scene, VideoClipScene):
         _render_video(project, scene, dest, duration, log)
     elif isinstance(scene, WebRecordingScene):
@@ -603,7 +712,16 @@ def _html_for(project, scene, duration: float, folder: Path, show_step_captions:
         return render_flow_html(project, scene, duration, folder, show_step_captions=show_step_captions, transparent=transparent)
     if isinstance(scene, ScreenshotScene):
         return render_screenshot_html(project, scene, duration, folder)
+    if scene.type in PAGE_TYPES:
+        return render_slide_html(project, scene, duration, folder, transparent=transparent, has_video=transparent)
     raise RuntimeError(f"no HTML preview for {scene.type}")
+
+
+def _preview_still(video: Path, timestamp: float, duration: float, png: Path) -> None:
+    png.parent.mkdir(parents=True, exist_ok=True)
+    stamp = min(max(0.0, timestamp), max(0.0, duration - 0.05))
+    cmd = [require_ffmpeg(), "-y", "-ss", f"{stamp:.3f}", "-i", str(video), "-frames:v", "1", str(png)]
+    run_ffmpeg(cmd, png.with_name("preview.log"), 60)
 
 
 def _clip_graph(project, scene: VideoClipScene, duration: float, keep_audio: bool) -> str:
@@ -639,18 +757,20 @@ def _render_video(project, scene: VideoClipScene, dest: Path, duration: float, l
     cmd += ["-t", f"{duration:.3f}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium", str(raw)]
     run_ffmpeg(cmd, log, max(60, duration * 4 + 60))
     narration = _audio_file(project, scene)
-    padding = project.settings.scene_padding_before_sec
+    padding = audio_delay(project, scene)
     if keep_audio:
-        _mix_original(raw, narration, dest, duration, padding, log)
+        _mix_original(raw, narration, dest, duration, padding, log, scene.original_audio_volume, scene.audio_fade_out_sec)
     else:
         _mux(raw, narration, dest, duration, padding, log)
     raw.unlink(missing_ok=True)
 
 
-def _mix_original(video: Path, narration: Path | None, dest: Path, duration: float, padding: float, log: Path) -> None:
+def _mix_original(
+    video: Path, narration: Path | None, dest: Path, duration: float, padding: float, log: Path, volume: float = 1.0, fade_out: float = 0.0
+) -> None:
     """Keep the clip's own sound for the whole scene; narration, when present, plays over it ducked."""
     script = dest.with_suffix(".filter.txt")
-    script.write_text(build_clip_audio_mix(duration, int(padding * 1000), narration is not None), encoding="utf-8")
+    script.write_text(build_clip_audio_mix(duration, int(padding * 1000), narration is not None, volume, fade_out), encoding="utf-8")
     cmd = [require_ffmpeg(), "-y", "-i", str(video)]
     if narration is not None:
         cmd += ["-i", str(narration)]
@@ -738,7 +858,7 @@ def _render_web(project, scene: WebRecordingScene, dest: Path, duration: float, 
         str(raw),
     ]
     run_ffmpeg(cmd, log, max(60, duration * 4 + 60))
-    _mux(raw, _audio_file(project, scene), dest, duration, project.settings.scene_padding_before_sec, log)
+    _mux(raw, _audio_file(project, scene), dest, duration, audio_delay(project, scene), log)
     raw.unlink(missing_ok=True)
 
 
@@ -798,6 +918,8 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
     render_id = hashlib.sha256(
         f"{project.project_id}|{voice}|{transition}|{job.burn_subtitles}|{job.caption_style}".encode()
     ).hexdigest()[:8]
+    if job.draft:
+        render_id += "-draft"
     slug = project.project_id.split("-")[0] or "demo"
     final_mp4 = out / f"{slug}-{render_id}.mp4"
     if final_mp4.exists() and not job.overwrite:
@@ -889,7 +1011,42 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
     except OSError:
         pass
     job.log_path = str(Path(project.folder) / "scenes" / "render.log")
-    return {"mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None, "cached": 0, "rendered": 0}
+    timeline_path = final_mp4.with_suffix(".timeline.json")
+    timeline_path.write_text(json.dumps(render_timeline(project, durations, transition, gap, final_mp4), indent=2), encoding="utf-8")
+    return {
+        "mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None,
+        "timeline": str(timeline_path), "cached": 0, "rendered": 0,
+    }
+
+
+def render_timeline(project: Project, durations: list[float], transition: str, gap: float, mp4: Path) -> dict:
+    """Where every scene and narration line sits in the final video, for review tools and editors."""
+    starts = scene_start_times(durations, transition, gap)
+    scenes = []
+    for scene, start, length in zip(project.scenes, starts, durations):
+        if scene.line_starts:
+            texts = narration_units(scene)
+            line_times = list(zip(scene.line_starts, scene.line_durations))
+        else:
+            cues = cues_from_words(scene.word_timings, max_seconds=60)
+            texts = [cue.text for cue in cues]
+            line_times = [(cue.start_sec, cue.end_sec - cue.start_sec) for cue in cues]
+        lines = [
+            {"index": index, "text": texts[index] if index < len(texts) else "", "start_sec": round(start + at, 3), "end_sec": round(start + at + span, 3)}
+            for index, (at, span) in enumerate(line_times)
+        ]
+        scenes.append(
+            {
+                "scene_id": scene.scene_id, "type": scene.type, "title": scene.title,
+                "start_sec": round(start, 3), "duration_sec": round(length, 3), "end_sec": round(start + length, 3), "lines": lines,
+            }
+        )
+    width, height = project.settings.resolution
+    return {
+        "mp4": mp4.name, "duration_sec": round(output_duration(durations, transition, gap), 3),
+        "resolution": [width, height], "fps": project.settings.fps,
+        "transition": {"type": transition, "duration_sec": gap}, "scenes": scenes,
+    }
 
 
 def _timeline_cues(project, durations, transition, gap, max_seconds: float = 6.0) -> list[Cue]:
@@ -918,6 +1075,11 @@ def _read_cues(project, scene) -> list[Cue]:
     return cues_from_transcript(path.read_text(encoding="utf-8"))
 
 
+def audio_delay(project, scene) -> float:
+    """Seconds of silence before the narration track: lines-mode tracks already start at scene time 0."""
+    return 0.0 if scene.line_starts else project.settings.scene_padding_before_sec
+
+
 def _audio_file(project, scene) -> Path | None:
     if not scene.audio_path:
         return None
@@ -925,22 +1087,37 @@ def _audio_file(project, scene) -> Path | None:
     return path if path.is_file() else None
 
 
-def _last_step(scene, audio: float) -> float:
-    if not isinstance(scene, FlowScene):
+def _last_step(project: Project, scene, audio: float) -> float:
+    """The scene must outlast its last anchored event by a second."""
+    anchors = scene_anchors(scene)
+    if not anchors:
         return 0
-    from demo_studio_mcp.subtitles import sentence_start_times, step_time
+    guess = max(audio, 2.0) + project.settings.scene_padding_before_sec
+    starts, durations = line_clock(project, scene, guess)
+    times = [anchor_time(at, starts, durations, 10_000.0) or 0.0 for at in anchors]
+    return max(times) + 1.0 if times else 0
 
-    duration_guess = max(audio, 2.0)
-    times = sentence_start_times(scene.narration_script or "", scene.word_timings, duration_guess)
-    last = 0.0
-    for step in scene.flow_spec.steps:
-        if step.at.time_sec is not None:
-            last = max(last, step.at.time_sec + 1.0)
-        elif step.at.sentence is not None and not times:
-            last = max(last, step.at.sentence * 2.0 + 1.5)
-        else:
-            last = max(last, step_time(step.at.sentence, step.at.time_sec, times, duration_guess) + 1.0)
-    return last
+
+def scene_anchors(scene) -> list:
+    """Every anchor in a scene, for the scene length check."""
+    if isinstance(scene, FlowScene):
+        return [step.at for step in scene.flow_spec.steps]
+    found: list = []
+
+    def walk(value) -> None:
+        if isinstance(value, StepAt):
+            found.append(value)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, BaseModel):
+            for name in type(value).model_fields:
+                if name not in ("word_timings",):
+                    walk(getattr(value, name))
+
+    if scene.type in ("hero", "demo_split", "story", "timeline", "process_kpi", "multi_clip"):
+        walk(scene)
+    return found
 
 
 def _find(project: Project, scene_id: str):

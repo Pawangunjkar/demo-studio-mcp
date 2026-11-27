@@ -158,6 +158,8 @@ uv run playwright install chromium
 uv run demo-studio-mcp
 ```
 
+Optional extras: `uv sync --extra yaml` for YAML storyboards, `uv sync --extra verify` for transcript checks in `demo_verify_render` (faster-whisper).
+
 > **Windows App Control note:** On Windows machines with Smart App Control, `uv.lock` pins `pydantic==2.13.5` and `pydantic-core==2.46.5` (and keeps `mcp>=2.3,<3`). Run `uv sync --locked` (or use the locked versions) rather than upgrading native wheels unnecessarily. See [DECISIONS.md](DECISIONS.md).
 
 ---
@@ -239,7 +241,7 @@ All settings are optional — see [`.env.example`](.env.example).
 
 ---
 
-## 🧰 Complete Tool Reference (28 tools)
+## 🧰 Complete Tool Reference (41 tools)
 
 All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
@@ -258,7 +260,7 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 | `demo_create_project` | `name`, `output_dir?`, `theme`, `aspect_ratio`, `resolution?`, `fps` | Creates a project with any theme (built-in, `gen-…`, `mood-…`, or custom; see Category 8), `16:9`, `9:16`, or `1:1`, at `24`/`30`/`60` fps. |
 | `demo_list_projects` | *(none)* | Lists project IDs, names, scene counts, and timestamps. |
 | `demo_get_project` | `project_id` | Returns settings, scene cache status table, and full project JSON. |
-| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `backdrop?`, `flow_style?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?` | Changes theme, brand colours (hex/rgb), font, project-wide backdrop and flow style, voice, fps, transition, and padding. A theme change clears colour overrides unless colours are passed too; `'theme'` resets a single override. Affected scenes re-render. |
+| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `backdrop?`, `flow_style?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?`, `narration_mode?`, `line_gap_sec?`, `pronunciations?`, `voice_rate?`, `voice_pitch?`, `voice_volume?`, `kicker?` | Changes theme, brand colours (hex/rgb), font, project-wide backdrop and flow style, voice and prosody, fps, transition, padding, the narration clock (`scene` or per-sentence `lines`), the pronunciation dictionary, and the slide header kicker. A theme change clears colour overrides unless colours are passed too; `'theme'` resets a single override. Affected scenes re-render. |
 | `demo_delete_project` | `project_id`, `confirm` | Dry-run preview unless `confirm=true`. |
 
 ### Category 3: Title, Summary & Screenshot Scenes (3)
@@ -285,12 +287,12 @@ Built-in node icons: `browser`, `gateway`, `server`, `database`, `queue`, `cloud
 | Tool | Parameters | Description |
 |---|---|---|
 | `demo_record_web_clip` | `project_id`, `url`, `actions`, `viewport?`, `narration_script?` | Records Playwright actions (`goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for`) with a visible cursor; `password` selectors are redacted in logs. |
-| `demo_add_video_clip_scene` | `project_id`, `video_path`, `start_sec?`, `end_sec?`, `speed`, `narration_script?`, `mute_original_audio`, `zoom_regions?`, `speed_mode?`, `insert_at?`, `transcript_path?` | Imports `.mp4`/`.mov`/`.webm`/`.mkv`, trims, retimes, and zooms. The scene lasts as long as the clip at its speed (or the narration, if longer). |
+| `demo_add_video_clip_scene` | `project_id`, `video_path`, `start_sec?`, `end_sec?`, `speed`, `narration_script?`, `mute_original_audio`, `zoom_regions?`, `speed_mode?`, `insert_at?`, `transcript_path?`, `original_audio_volume?`, `audio_fade_out_sec?` | Imports `.mp4`/`.mov`/`.webm`/`.mkv`, trims, retimes, and zooms. The scene lasts as long as the clip at its speed (or the narration, if longer). |
 
 Video clip details:
 
 - **Length:** clip length ÷ speed, or the narration length if that is longer; a short clip holds its last frame. `speed_mode="fit"` retimes the clip (0.25×–4×) to last exactly as long as its narration, so no speed maths is needed.
-- **Audio:** `mute_original_audio=false` keeps the clip's own sound for the whole scene; narration, when present, plays over it with the original ducked underneath.
+- **Audio:** `mute_original_audio=false` keeps the clip's own sound for the whole scene; narration, when present, plays over it with the original ducked underneath. `original_audio_volume` (0–2) and `audio_fade_out_sec` set its level and end fade, e.g. a music intro at 0.55 fading over 0.6 s.
 - **Zoom regions:** `[{start_sec, end_sec, x, y, w, h}]`, timed in seconds of the trimmed clip (before speed) in source pixels. Any rectangle works: it is grown to the output aspect ratio around its centre and kept inside the picture. Regions must not overlap.
 - **Prepend/append around a finished video:** add it with `mute_original_audio=false`, no `narration_script`, and `transcript_path` set to its SRT so subtitles match; `insert_at=0` puts it first.
 | `demo_import_audio_or_transcript` | `project_id`, `scene_id?`, `audio_path?`, `transcript_path?` | Imports custom audio and/or SRT/VTT timings (preserving exact imported cue times). |
@@ -308,7 +310,7 @@ Video clip details:
 | Tool | Parameters | Description |
 |---|---|---|
 | `demo_preview_frame` | `project_id`, `scene_id`, `timestamp_sec`, `burn_subtitles?`, `synthesize_narration?` | Renders one PNG frame of any scene type at `timestamp_sec`; video clips and web recordings go through the same trim/zoom/speed filter as the render. By default narration is synthesized once (and reused by the render) so timing matches the final video. |
-| `demo_render_project` | `project_id`, `voice?`, `tts_provider`, `bg_music_path?`, `burn_subtitles`, `caption_style`, `transition_type`, `async_mode`, `write_vtt?`, `overwrite` | Renders storyboard (default: `burn_subtitles=false`, `transition_type="fade"`, `async_mode=true`). |
+| `demo_render_project` | `project_id`, `voice?`, `tts_provider`, `bg_music_path?`, `burn_subtitles`, `caption_style`, `transition_type`, `async_mode`, `write_vtt?`, `overwrite`, `draft?` | Renders storyboard (default: `burn_subtitles=false`, `transition_type="fade"`, `async_mode=true`) plus an SRT and a `timeline.json`. `draft=true` is a fast half-resolution check render. |
 | `demo_get_render_status` | `job_id` | Returns state, stage, progress percent, output paths, and `log_path`. A job waiting behind another render shows `stage: waiting_for_slot`, its `queue_position`, and which render it is `waiting_behind`. |
 | `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
 | `demo_export_presentation` | `project_id`, `flow_mode`, `include_agenda`, `include_notes`, `render_visuals`, `output_path?` | Exports a themed 16:9 PowerPoint (`.pptx`) deck with `overview` or `step_by_step` flows, optional agenda slide, and Speaker Notes. |
@@ -321,14 +323,50 @@ Video clip details:
 | `demo_create_theme` | `name`, `extends?`, `base_color?`, `mode?`, `mood?`, `harmony?`, `palette?`, `backdrop?`, `node_style?`, `edge_style?`, `packet_style?`, `font?`, `heading_font?`, `title_layout?`, `corner_radius?`, `label?`, `description?`, `overwrite?` | Saves a reusable JSON theme. Start from a theme, a colour, or a mood, then override any part. Low-contrast palettes return warnings. |
 | `demo_preview_theme` | `theme`, `kind`, `at_sec?` | Renders a 1280×720 PNG of the theme on a `title`, `summary`, or `flow` sample scene. |
 | `demo_delete_theme` | `name`, `confirm` | Deletes a custom theme (dry run unless `confirm=true`; lists projects that still use it). |
+| `demo_set_project_theme` | `project_id`, `theme_path?` or `theme_json?`, `name?`, `overwrite?`, `keep_brand?` | Loads a brand theme file (full theme format or the simple brand format: colors, gradients, fonts, card, background, header kicker/chapter chip, status colours), saves it to the library, and makes it the project theme in one call. |
 
 Theme names:
 
-- **Built-in (25):** `saas-dark`, `saas-light`, `terminal`, `minimal`, `midnight-aurora`, `ocean`, `sunset`, `forest`, `neon-cyber`, `blueprint`, `paper`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `github-dark`, `github-light`, `corporate`, `glass`, `mono-light`, `high-contrast`, `pastel`, `royal`, `ember`, `matrix`.
+- **Built-in (31):** `saas-dark`, `saas-light`, `terminal`, `minimal`, `midnight-aurora`, `ocean`, `sunset`, `forest`, `neon-cyber`, `blueprint`, `paper`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `github-dark`, `github-light`, `corporate`, `glass`, `mono-light`, `high-contrast`, `pastel`, `royal`, `ember`, `matrix`, and the slide presets `amdocs-aos`, `executive-light`, `telco-blue`, `neon-dark`, `minimal-mono`, `corporate-gradient` (glass cards, gradient titles, chapter chips).
 - **Generated:** `gen-<rrggbb>[-dark|-light][-<harmony>][-<backdrop>]`, where harmony is `complementary`, `analogous`, `triadic`, `split`, or `mono`; and `mood-<mood>[-dark|-light]` (`calm`, `energetic`, `luxury`, `playful`, `technical`, …). Colours are nudged to meet WCAG text contrast.
 - **Custom:** anything saved by `demo_create_theme`, plus JSON files in `DEMO_STUDIO_THEMES_DIR`.
 
 Per-scene looks: `theme_override` and `backdrop` on title, summary, and flow scenes; `layout` (`center`, `left`, `split`) on title cards; `flow_spec.layout` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `radial`, `auto`) and `flow_spec.style` (`node`, `edge`, `packet`) on flow diagrams.
+
+### Category 9: Slide Templates (8)
+
+Executive-style slides on a 1920-wide stage (scaled to the output), sharing one kit: glass cards with glow, pills, icon tiles, gradient text, glow dots, speech bubbles, and an app window. Slide headers get a chapter chip (`chapter="auto"` numbers them; consecutive slides with the same title share a number) and the project kicker. Every add tool takes `insert_at` and `extra` (any other scene field as JSON).
+
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_add_hero_scene` | `project_id`, `title`, `title_line2?`, `kicker?`, `subtitle?`, `chips?`, `badge?`, `footer?`, `align`, `background_path?`, `video_start_sec`, `video_end_sec?`, `fade_out_sec`, `narration_lines?` | Opening (`left`) or closing (`center`) card over a darkened image or video range stretched to the scene. |
+| `demo_add_demo_split_scene` | `project_id`, `title`, `video_path`, `segments`, `cards`, `window_label?`, `window_status?`, `window_side`, `crossfade_sec`, `narration_lines?` | Screen recording in an app window (cropped segments, crossfaded) beside key-message cards; segment *k* and card *k* switch on sentence *k*. |
+| `demo_add_story_scene` | `project_id`, `title`, `cards`, `links?`, `steps?`, `bubbles?`, `counters?`, `banner?`, `narration_lines?` | Story diagram: cards joined by request/response lanes, packets and bursts with counters, thinking dots, speech bubbles, and a takeaway banner, all on sentence anchors. |
+| `demo_add_timeline_scene` | `project_id`, `title`, `milestones`, `today?`, `today_label`, `narration_lines?` | Roadmap line with a TODAY marker, status pills, and milestone cards that pulse as they are named. |
+| `demo_add_process_kpi_scene` | `project_id`, `title`, `steps?`, `stats?`, `footnote?`, `narration_lines?` | Process steps with flowing arrows, plus count-up KPI tiles with optional unit blocks. |
+| `demo_add_multi_clip_scene` | `project_id`, `title`, `video_path`, `segments`, `crossfade_sec`, `narration_lines?`, `duration_sec?` | Several cropped pieces of one or more recordings as one full-frame scene, cut on sentence anchors. |
+| `demo_add_scene` | `project_id`, `scene`, `insert_at?` | Adds any scene type from one JSON object. |
+| `demo_duplicate_scene` | `project_id`, `scene_id`, `insert_at?`, `patch?` | Copies a scene under a new id (right after the original by default), optionally patching fields. |
+
+**Narration clock.** With `narration_mode="lines"` (or `narration_lines` on a scene) every sentence is synthesized on its own, trimmed of silence, cached by voice and text, and placed at `lead + previous lines + gap`. Anchors `{"sentence": k, "frac": f, "offset_sec": s}` or `{"time_sec": t}` drive every animation, so the picture follows the voice exactly. Scenes take `lead_sec`, `gap_sec`, `tail_sec`, `voice_rate`, `voice_pitch`, and `voice_volume`; the project `pronunciations` map (`{"CES": "C E S"}`) is applied before TTS.
+
+**Layout checks.** `demo_preview_frame` reports `layout:` notes for slide scenes: text overflowing its box, overlapping cards, text under 15 px on the 1920 stage, and text leaving the frame.
+
+### Category 10: Storyboards (2)
+
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_export_storyboard` | `project_id`, `path?`, `format?` | Writes settings and every scene as editable JSON or YAML (YAML needs the `yaml` extra). Managed fields are left out and paths are absolute. |
+| `demo_import_storyboard` | `project_id`, `storyboard`, `mode`, `apply_settings`, `insert_at?`, `confirm` | Builds or extends a storyboard from a file or text. Every scene is validated before anything is saved; `mode="replace"` needs `confirm=true`. |
+
+### Category 11: Review (2)
+
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_contact_sheet` | `project_id`, `mp4_path?`, `frames`, `columns`, `thumb_width` | One PNG of labelled thumbnails (one per scene, two for long scenes) from the newest render. |
+| `demo_verify_render` | `project_id`, `mp4_path?`, `transcribe?`, `whisper_model?` | Checks length against the timeline, black frames, and narration lines that came out silent; with `transcribe=true` (the `verify` extra, faster-whisper) also compares each line with what is heard. |
+
+Every render writes `<name>.timeline.json` next to the MP4: each scene's start, length, and narration lines with absolute times. `demo_render_project(draft=true)` renders a quick 960-wide, 15 fps check copy (`...-draft.mp4`) and keeps the synthesized narration for the full render. Background music is ducked under the voice with a sidechain compressor, and loudness is normalised once on the final mix.
 
 ---
 

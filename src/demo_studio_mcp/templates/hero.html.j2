@@ -1,0 +1,59 @@
+{% extends "_slide_base.html.j2" %}
+{% set o = d.offset_y %}
+{% block style %}
+  #ov { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; pointer-events: none; }
+  .ov-left { background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 78%, transparent) 0%, transparent 12%, transparent 86%, color-mix(in srgb, var(--bg) 78%, transparent) 100%),
+    linear-gradient(90deg, color-mix(in srgb, var(--bg) 96%, transparent) 0%, color-mix(in srgb, var(--bg) 96%, transparent) 48%, color-mix(in srgb, var(--bg) 58%, transparent) 70%, color-mix(in srgb, var(--bg) 28%, transparent) 90%, color-mix(in srgb, var(--bg) 27%, transparent) 100%); }
+  .ov-center { background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 78%, transparent) 0%, transparent 12%, transparent 86%, color-mix(in srgb, var(--bg) 78%, transparent) 100%),
+    radial-gradient(ellipse 62% 58% at 50% 50%, color-mix(in srgb, var(--bg) 98%, transparent) 0%, color-mix(in srgb, var(--bg) 88%, transparent) 50%, color-mix(in srgb, var(--bg) 75%, transparent) 100%); }
+  .blk { position: absolute; left: 120px; width: 1180px; }
+  .center .blk { left: 160px; width: 1600px; text-align: center; }
+  .kick { font-size: 24px; letter-spacing: 3px; color: var(--accent); white-space: pre; }
+  .t1, .t2 { font-size: 112px; line-height: 1.12; white-space: nowrap; }
+  .center .t1 { font-size: 108px; }
+  .center .t2 { font-size: 84px; }
+  .sub { font-size: 34px; font-weight: 300; color: var(--muted); white-space: nowrap; }
+  .row { display: flex; gap: 18px; align-items: center; }
+  .center .row { justify-content: center; }
+  .badge { display: flex; gap: 16px; align-items: center; }
+  .badge .lk { color: var(--c); font-size: 28px; display: flex; }
+  .badge .pill { height: 48px; font-size: 21px; padding: 0 26px; }
+  .foot { font-size: 46px; }
+  #fade { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; background: var(--bg); opacity: 0; }
+{% endblock %}
+{% block stage %}
+  {% if d.overlay != "none" %}<div id="ov" class="ov-{{ d.overlay }}"></div>{% endif %}
+  <div id="hero" class="{{ d.align }}">
+    {% if d.align == "center" %}
+      {% if d.kicker %}<div class="blk kick hf" style="top: {{ 262 + o }}px" data-in="{{ d.times.kicker }}" data-d="0.8" data-dy="10">{{ d.kicker }}</div>{% endif %}
+      <div class="blk t1 hf fit" data-maxw="1600" style="top: {{ 300 + o }}px" data-in="{{ d.times.title }}" data-d="0.9" data-dy="20">{{ d.title }}</div>
+      {% if d.title2 %}<div class="blk t2 hf" style="top: {{ 440 + o }}px" data-in="{{ d.times.title2 }}" data-d="0.9" data-dy="20"><span class="grad fit" data-maxw="1600">{{ d.title2 }}</span></div>{% endif %}
+      {% if d.subtitle %}<div class="blk sub fit" data-maxw="1600" style="top: {{ 572 + o }}px" data-in="{{ d.times.subtitle }}" data-d="0.8" data-dy="12">{{ d.subtitle }}</div>{% endif %}
+      {% if d.chips %}<div class="blk row" style="top: {{ 662 + o }}px">
+        {% for chip in d.chips %}<span class="pill{% if chip.filled %} filled{% endif %}" style="--c: {{ chip.color }}" data-in="{{ chip.t }}" data-dy="12">{% if chip.icon %}<svg class="ic"><use href="#i-{{ chip.icon }}"/></svg>{% endif %}{{ chip.text }}</span>{% endfor %}
+      </div>{% endif %}
+      {% if d.badge %}<div class="blk row" style="top: {{ 740 + o }}px"><div class="badge" style="--c: {{ d.badge.color }}" data-in="{{ d.badge.t }}" data-d="0.7" data-dy="8">
+        {% if d.badge.icon %}<span class="lk"><svg class="ic"><use href="#i-{{ d.badge.icon }}"/></svg></span>{% endif %}<span class="pill{% if d.badge.filled %} filled{% endif %}">{{ d.badge.text }}</span></div></div>{% endif %}
+      {% if d.footer %}<div class="blk foot hf" style="top: {{ 800 + o }}px" data-in="{{ d.times.footer }}" data-d="0.7" data-dy="12">{{ d.footer }}</div>{% endif %}
+    {% else %}
+      {% if d.kicker %}<div class="blk kick hf" style="top: {{ 298 + o }}px" data-in="{{ d.times.kicker }}" data-d="0.8" data-dy="12">{{ d.kicker }}</div>{% endif %}
+      <div class="blk t1 hf fit" data-maxw="1180" style="top: {{ 330 + o }}px" data-in="{{ d.times.title }}" data-d="0.9" data-dy="24">{{ d.title }}</div>
+      {% if d.title2 %}<div class="blk t2 hf" style="top: {{ 458 + o }}px" data-in="{{ d.times.title2 }}" data-d="0.9" data-dy="24"><span class="grad fit" data-maxw="1180">{{ d.title2 }}</span></div>{% endif %}
+      {% if d.subtitle %}<div class="blk sub fit" data-maxw="1180" style="top: {{ 614 + o }}px" data-in="{{ d.times.subtitle }}" data-d="0.8" data-dy="14">{{ d.subtitle }}</div>{% endif %}
+      {% if d.chips %}<div class="blk row" style="top: {{ 700 + o }}px">
+        {% for chip in d.chips %}<span class="pill{% if chip.filled %} filled{% endif %}" style="--c: {{ chip.color }}" data-in="{{ chip.t }}" data-dy="16">{% if chip.icon %}<svg class="ic"><use href="#i-{{ chip.icon }}"/></svg>{% endif %}{{ chip.text }}</span>{% endfor %}
+      </div>{% endif %}
+      {% if d.badge %}<div class="blk row" style="top: {{ 786 + o }}px"><div class="badge" style="--c: {{ d.badge.color }}" data-in="{{ d.badge.t }}" data-d="0.7" data-dy="8">
+        {% if d.badge.icon %}<span class="lk"><svg class="ic"><use href="#i-{{ d.badge.icon }}"/></svg></span>{% endif %}<span class="pill{% if d.badge.filled %} filled{% endif %}">{{ d.badge.text }}</span></div></div>{% endif %}
+      {% if d.footer %}<div class="blk foot hf" style="top: {{ 870 + o }}px" data-in="{{ d.times.footer }}" data-d="0.7" data-dy="12">{{ d.footer }}</div>{% endif %}
+    {% endif %}
+  </div>
+  {% if d.fade %}<div id="fade"></div>{% endif %}
+{% endblock %}
+{% block script %}
+    {% if d.fade %}
+    UPDATERS.push((t) => { $("#fade").style.opacity = smooth((t - DATA.fade.start) / Math.max(0.01, DATA.fade.dur)).toFixed(3); });
+    {% endif %}
+{% endblock %}

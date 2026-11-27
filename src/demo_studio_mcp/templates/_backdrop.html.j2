@@ -1,4 +1,4 @@
-{% if backdrop_json and not background_layer and not transparent %}
+{% if backdrop_json and not background_layer and (not transparent or punch) %}
 <style>
   #bd { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
 </style>
@@ -228,6 +228,22 @@
       g.fillRect(0, 0, W, H);
       g.globalAlpha = 1;
     },
+    orbs(t) {
+      const ORBS = [[0.333, 0, 0.27, 0.10, 0.95, 90, 50, 0.11, 0.0], [0.278, 1, 0.24, 0.92, 0.10, 80, 60, 0.09, 1.7], [0.204, 2, 0.16, 0.80, 0.98, 70, 40, 0.13, 3.1]];
+      const k = animated ? t * B.speed : 0;
+      const gain = (dark ? 1 : 0.55) * (0.4 + I);
+      ORBS.forEach((o) => {
+        const x = W * o[3] + o[5] * S * Math.sin(k * o[7] * 6.2832 + o[8]);
+        const y = H * o[4] + o[6] * S * Math.cos(k * o[7] * 6.2832 + o[8]);
+        const r = o[0] * H * 1.6;
+        const grad = g.createRadialGradient(x, y, 0, x, y, r);
+        grad.addColorStop(0, rgba(o[1], o[2] * gain));
+        grad.addColorStop(0.42, rgba(o[1], o[2] * gain * 0.8));
+        grad.addColorStop(1, rgba(o[1], 0));
+        g.fillStyle = grad;
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+      });
+    },
     stripes(t) {
       const step = 26 * S;
       const off = animated ? (t * 30 * S * B.speed) % step : 0;
@@ -264,13 +280,33 @@
       g.fillRect(-jitter, -jitter, W, H);
       g.restore();
     }
+    if (B.dot_grid) {
+      const step = 48 * S;
+      g.fillStyle = dark ? "rgba(255,255,255,0.09)" : "rgba(15,23,42,0.09)";
+      for (let y = 30 * S; y < H; y += step) {
+        for (let x = 30 * S; x < W; x += step) g.fillRect(x - S * 0.75, y - S * 0.75, S * 1.5, S * 1.5);
+      }
+    }
+  }
+  function punch(hole) {
+    g.save();
+    g.globalCompositeOperation = "destination-out";
+    g.globalAlpha = Math.max(0, Math.min(1, hole.a));
+    g.fillStyle = "#000";
+    g.beginPath();
+    g.roundRect(hole.x, hole.y, hole.w, hole.h, hole.r || 0);
+    g.fill();
+    g.restore();
   }
   let last = null;
   window.__backdropAt = function (t) {
     const stamp = animated ? t : 0;
-    if (stamp === last) return;
-    last = stamp;
+    const hole = window.__hole ? window.__hole(t) : null;
+    const key = stamp + "|" + (hole ? hole.a.toFixed(3) : "");
+    if (key === last) return;
+    last = key;
     draw(stamp);
+    if (hole && hole.a > 0) punch(hole);
   };
   window.__backdropAt(0);
 })();

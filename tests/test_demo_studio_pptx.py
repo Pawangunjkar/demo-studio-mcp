@@ -240,7 +240,7 @@ class PresentationAndVideoImprovementTests(unittest.TestCase):
         out_dir = Path(p2["mp4"]).parent
         self.assertEqual(
             sorted(p.name for p in out_dir.iterdir() if p.is_file()),
-            sorted([Path(p2["mp4"]).name, Path(p2["srt"]).name]),
+            sorted([Path(p2["mp4"]).name, Path(p2["srt"]).name, Path(p2["timeline"]).name]),
         )
         compose_dir = Path(server._store.load(self.project_id).folder) / "scenes" / "_compose"
         self.assertFalse(compose_dir.exists())

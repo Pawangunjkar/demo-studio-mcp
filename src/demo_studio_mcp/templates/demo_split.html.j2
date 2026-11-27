@@ -1,0 +1,62 @@
+{% extends "_slide_base.html.j2" %}
+{% set g = d.geo %}
+{% block style %}
+  .win { position: absolute; left: {{ g.win.x }}px; top: {{ g.win.y }}px; width: {{ g.win.w }}px; height: {{ g.win.bar + g.win.h }}px; border-radius: 20px;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 12%, transparent), 0 18px 52px rgba(0, 0, 0, 0.7), 0 0 44px color-mix(in srgb, var(--primary) 40%, transparent); }
+  .win .wbar { position: absolute; left: 0; top: 0; right: 0; height: {{ g.win.bar }}px; border-radius: 20px 20px 0 0;
+    background: color-mix(in srgb, var(--card) 70%, var(--text) 8%); display: flex; align-items: center; }
+  .win .dots { position: absolute; left: 20px; display: flex; gap: 10px; }
+  .win .dots i { width: 14px; height: 14px; border-radius: 50%; display: block; }
+  .win .lbl { position: absolute; left: 120px; right: 160px; text-align: center; font-size: 20px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .win .st { position: absolute; right: 22px; display: flex; gap: 8px; align-items: center; font-size: 17px; font-weight: 700; letter-spacing: 1px; color: var(--success); }
+  .win .st b { width: 10px; height: 10px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .win .screen { position: absolute; left: 0; top: {{ g.win.bar }}px; width: {{ g.win.w }}px; height: {{ g.win.h }}px; border-radius: 0 0 20px 20px;
+    background: color-mix(in srgb, var(--bg) 82%, #000); }
+  .kc { position: absolute; left: {{ g.cards.x }}px; width: {{ g.cards.w }}px; height: {{ g.cards.h }}px; }
+  .kc .tile { position: absolute; left: 28px; top: {{ (g.cards.h - 76) / 2 }}px; width: 76px; height: 76px; }
+  .kc .txt { position: absolute; left: 128px; right: 28px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  .kc .t { font-size: 29px; line-height: 1.25; max-height: 2.5em; overflow: hidden; }
+  .kc .s { font-size: 23px; font-weight: 500; color: var(--muted); line-height: 1.3; max-height: 2.6em; overflow: hidden; }
+  .kc .v { font-size: 30px; color: var(--c); line-height: 1.2; }
+{% endblock %}
+{% block stage %}
+  <div class="win" id="win">
+    <div class="wbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="lbl">{{ d.label }}</div>
+      {% if d.status %}<div class="st"><b></b>{{ d.status }}</div>{% endif %}
+    </div>
+    <div class="screen" id="screen"></div>
+  </div>
+  {% for c in d.cards %}
+  <div class="card kc" id="kc{{ loop.index0 }}" data-name="{{ c.title }}" style="top: {{ g.cards.y + loop.index0 * (g.cards.h + g.cards.gap) }}px; --c: {{ c.color }}">
+    <div class="glow"></div>
+    <div class="tile"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>
+    <div class="txt" id="kt{{ loop.index0 }}">
+      <div class="t hf">{{ c.title }}</div>
+      {% if c.value %}<div class="v hf">{{ c.value }}</div>{% endif %}
+      {% if c.text %}<div class="s">{{ c.text }}</div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+{% endblock %}
+{% block script %}
+    const R = DATA.reveal;
+    window.__hole = (t) => Object.assign({}, DATA.hole, {a: prog(t, R[0], R[1])});
+    UPDATERS.push((t) => {
+      const a = prog(t, 0.15, 0.8);
+      const win = $("#win");
+      win.style.opacity = a.toFixed(3);
+      win.style.transform = "translateY(" + (30 * (1 - a)).toFixed(2) + "px)";
+      $("#screen").style.opacity = (1 - prog(t, R[0], R[1])).toFixed(3);
+      DATA.cards.forEach((c, i) => {
+        const el = $("#kc" + i);
+        const shown = prog(t, c.t, 0.6);
+        el.style.opacity = shown.toFixed(3);
+        el.style.transform = "translateX(" + (40 * (1 - shown)).toFixed(2) + "px)";
+        const lit = t < c.off ? prog(t, c.t + 0.2, 0.5) : 1 - prog(t, c.off, 0.4);
+        $(".glow", el).style.opacity = lit.toFixed(3);
+        $("#kt" + i).style.opacity = (t < c.off ? 1 : lerp(1, 0.62, prog(t, c.off, 0.4))).toFixed(3);
+      });
+    });
+{% endblock %}

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  {{ font_faces }}
+  :root { {{ css }} }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: {{ "transparent" if transparent else "var(--bg)" }}; color: var(--text); font-family: {{ font }}; }
+  body { background: transparent; }
+  #stage { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; transform: scale({{ k }}); transform-origin: 0 0; }
+  .abs { position: absolute; }
+  .hf { font-family: {{ heading_font }}; font-weight: 700; }
+  .ic { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .card { position: absolute; border-radius: var(--radius); background: var(--card-fill); border: 2px solid var(--card-border); backdrop-filter: blur(var(--card-blur)); }
+  .card::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 45%; border-radius: var(--radius) var(--radius) 0 0; background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0)); pointer-events: none; }
+  .card > .glow { position: absolute; inset: -2px; border-radius: var(--radius); border: 2px solid var(--c); opacity: 0; pointer-events: none;
+    box-shadow: 0 0 calc(36px * var(--card-glow)) calc(3px * var(--card-glow)) color-mix(in srgb, var(--c) 55%, transparent), inset 0 0 calc(20px * var(--card-glow)) color-mix(in srgb, var(--c) 16%, transparent); }
+  .card > .bar { position: absolute; left: 24px; right: 24px; top: -1px; height: 4px; border-radius: 2px; background: var(--c); }
+  .pill { display: inline-flex; align-items: center; gap: 10px; height: 50px; padding: 0 24px; border-radius: 999px; font-weight: 700; font-size: 24px; letter-spacing: 1px; white-space: nowrap;
+    color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); border: 2px solid color-mix(in srgb, var(--c) 80%, transparent); }
+  .pill.filled { background: var(--c); color: var(--bg); border-color: var(--c); }
+  .pill .ic { width: 0.95em; height: 0.95em; }
+  .tile { display: flex; align-items: center; justify-content: center; border-radius: 25%; flex: none; color: var(--c);
+    background: color-mix(in srgb, var(--c) 16%, transparent); border: 2px solid color-mix(in srgb, var(--c) 60%, transparent); }
+  .tile .ic { width: 48%; height: 48%; }
+  .grad { background: linear-gradient(90deg, var(--grad-a), var(--grad-b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .gdot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: radial-gradient(circle, #fff 0 30%, var(--c) 34%);
+    box-shadow: 0 0 12px 6px color-mix(in srgb, var(--c) 55%, transparent); pointer-events: none; }
+  .muted { color: var(--muted); }
+  .hdr { position: absolute; left: 0; top: 0; width: 1920px; height: 150px; }
+  .hdr .num { position: absolute; left: 96px; top: 58px; width: 66px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(90deg, var(--chip-a), var(--chip-b)); color: #fff; font-size: 24px; }
+  .hdr .ttl { position: absolute; left: 186px; top: 46px; font-size: 46px; line-height: 1.2; white-space: nowrap; }
+  .hdr .sub { position: absolute; left: 189px; top: 106px; font-size: 24px; font-weight: 300; color: var(--muted); white-space: nowrap; }
+  .hdr.nochip .ttl { left: 96px; }
+  .hdr.nochip .sub { left: 99px; }
+  .hdr .kick { position: absolute; right: 96px; top: 68px; font-size: 17px; letter-spacing: 2px; color: var(--muted); padding-bottom: 9px; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); white-space: pre; }
+  {% block style %}{% endblock %}
+</style>
+</head>
+<body>
+  {% include "_backdrop.html.j2" %}
+  {% include "_background.html.j2" %}
+  {% include "_ui_icons.svg.j2" %}
+  <div id="stage">
+    {% if header %}
+    <div class="hdr{% if not header.chapter %} nochip{% endif %}" data-in="0.05" data-d="0.7" data-dy="14">
+      {% if header.chapter %}<div class="num hf">{{ header.chapter }}</div>{% endif %}
+      <div class="ttl hf fit" data-maxw="{{ 1120 if header.kicker else 1600 }}">{{ header.title }}</div>
+      {% if header.subtitle %}<div class="sub fit" data-maxw="1120">{{ header.subtitle }}</div>{% endif %}
+      {% if header.kicker %}<div class="kick hf">{{ header.kicker }}</div>{% endif %}
+    </div>
+    {% endif %}
+    {% block stage %}{% endblock %}
+  </div>
+  <script>
+    const DATA = {{ data_json }};
+    const DURATION = {{ duration }};
+    const K = {{ k }};
+    const clamp = (u, a = 0, b = 1) => Math.max(a, Math.min(b, u));
+    const ease = (u) => 1 - Math.pow(1 - clamp(u), 3);
+    const smooth = (u) => { u = clamp(u); return u * u * (3 - 2 * u); };
+    const prog = (t, t0, d = 0.6) => (d > 0 ? ease((t - t0) / d) : (t >= t0 ? 1 : 0));
+    const lerp = (a, b, u) => a + (b - a) * u;
+    const windows = (t, list, d = 0.5) => list.reduce((best, w) => Math.max(best, prog(t, w[0], d) * (1 - prog(t, w[1], d))), 0);
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const UPDATERS = [];
+    function animateIn(t) {
+      $$("[data-in]").forEach((el) => {
+        const d = +(el.dataset.d || 0.6), dy = +(el.dataset.dy || 24), dx = +(el.dataset.dx || 0);
+        let a = prog(t, +el.dataset.in, d);
+        if (el.dataset.out) a *= 1 - prog(t, +el.dataset.out, +(el.dataset.od || 0.5));
+        el.style.opacity = a.toFixed(3);
+        el.style.transform = "translate(" + (dx * (1 - a)).toFixed(2) + "px," + (dy * (1 - a)).toFixed(2) + "px)";
+      });
+      $$("[data-win]").forEach((el) => {
+        const a = windows(t, JSON.parse(el.dataset.win));
+        el.style.opacity = a.toFixed(3);
+        el.style.visibility = a > 0.001 ? "visible" : "hidden";
+      });
+    }
+    function fitAll() {
+      $$(".fit").forEach((el) => {
+        const max = +(el.dataset.maxw || el.parentElement.clientWidth);
+        let size = parseFloat(getComputedStyle(el).fontSize);
+        const floor = size * 0.6;
+        while (el.scrollWidth > max && size > floor) { size -= 1; el.style.fontSize = size + "px"; }
+      });
+    }
+    function render(t) {
+      animateIn(t);
+      UPDATERS.forEach((fn) => fn(t));
+    }
+    window.__layoutCheck = function () {
+      const out = [];
+      const minDesign = 15, minScreen = 9;
+      const cards = $$(".card");
+      cards.forEach((card) => {
+        const box = card.getBoundingClientRect();
+        $$("*", card).forEach((el) => {
+          if (!el.childElementCount && el.textContent.trim()) {
+            const r = el.getBoundingClientRect();
+            if (r.width && (r.right > box.right + 2 || r.bottom > box.bottom + 2 || el.scrollWidth > el.clientWidth + 2)) out.push("text overflows its card: " + el.textContent.trim().slice(0, 40));
+          }
+        });
+      });
+      for (let i = 0; i < cards.length; i += 1) {
+        for (let j = i + 1; j < cards.length; j += 1) {
+          const a = cards[i].getBoundingClientRect(), b = cards[j].getBoundingClientRect();
+          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (w > 4 && h > 4 && w * h > 0.04 * Math.min(a.width * a.height, b.width * b.height)) out.push("cards overlap: " + (cards[i].dataset.name || i) + " and " + (cards[j].dataset.name || j));
+        }
+      }
+      $$("#stage *").forEach((el) => {
+        if (!el.childElementCount && el.textContent.trim()) {
+          const size = parseFloat(getComputedStyle(el).fontSize);
+          if (size < minDesign || size * K < minScreen) out.push("text too small (" + size.toFixed(0) + "px on the 1920 stage, " + (size * K).toFixed(1) + "px on screen): " + el.textContent.trim().slice(0, 40));
+          const r = el.getBoundingClientRect();
+          if (r.width && (r.left < -2 || r.right > {{ width }} + 2 || r.bottom > {{ height }} + 2)) out.push("text leaves the frame: " + el.textContent.trim().slice(0, 40));
+        }
+      });
+      return Array.from(new Set(out)).slice(0, 20);
+    };
+    {% block script %}{% endblock %}
+    {% if static_from %}if (!window.__backdropAnimated) window.__staticFrom = {{ static_from }};{% endif %}
+    window.__ready = false;
+    window.seekTo = function (t) {
+      window.__ready = false;
+      render(t);
+      if (window.__backdropAt) window.__backdropAt(t);
+      requestAnimationFrame(() => { window.__ready = true; });
+    };
+    document.fonts.ready.then(() => {
+      fitAll();
+      if (window.__setup) window.__setup();
+      render(0);
+      if (window.__backdropAt) window.__backdropAt(0);
+      requestAnimationFrame(() => { window.__ready = true; });
+    });
+  </script>
+</body>
+</html>

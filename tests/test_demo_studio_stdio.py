@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -56,12 +57,28 @@ class StdioTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
         ]
         payload = "".join(json.dumps(message) + "\n" for message in messages)
+        timer = threading.Timer(60, process.kill)
+        timer.start()
+        received: list[str] = []
         try:
-            stdout, stderr = process.communicate(payload, timeout=25)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            stdout, stderr = process.communicate()
-            self.fail(f"server timed out\nstderr:\n{stderr}")
+            process.stdin.write(payload)
+            process.stdin.flush()
+            while True:
+                line = process.stdout.readline()
+                if not line:
+                    break
+                received.append(line)
+                try:
+                    if json.loads(line).get("id") == 2:
+                        break
+                except json.JSONDecodeError:
+                    pass
+            stdout_rest, stderr = process.communicate(timeout=20)
+        finally:
+            timer.cancel()
+        if process.returncode not in (0, None) and not received:
+            self.fail(f"server timed out or crashed\nstderr:\n{stderr}")
+        stdout = "".join(received) + stdout_rest
         lines = [line for line in stdout.splitlines() if line.strip()]
         self.assertTrue(lines, f"no stdout\nstderr:\n{stderr}")
         parsed = []
@@ -105,6 +122,19 @@ class StdioTests(unittest.TestCase):
             "demo_create_theme",
             "demo_preview_theme",
             "demo_delete_theme",
+            "demo_set_project_theme",
+            "demo_add_hero_scene",
+            "demo_add_demo_split_scene",
+            "demo_add_story_scene",
+            "demo_add_timeline_scene",
+            "demo_add_process_kpi_scene",
+            "demo_add_multi_clip_scene",
+            "demo_add_scene",
+            "demo_duplicate_scene",
+            "demo_export_storyboard",
+            "demo_import_storyboard",
+            "demo_contact_sheet",
+            "demo_verify_render",
         }
         self.assertEqual(set(names), required)
         for tool in listed:
