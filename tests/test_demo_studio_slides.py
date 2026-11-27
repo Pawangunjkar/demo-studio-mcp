@@ -254,6 +254,25 @@ class SlideRenderTests(unittest.TestCase):
             self.assertTrue(png.is_file())
             self.assertEqual(issues, [], f"{spec['type']}: {issues}")
 
+    @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
+    def test_opening_a_hole_over_video_drops_no_frames(self):
+        from demo_studio_mcp.flow_renderer import capture_html_to_mp4
+
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        page = folder / "frame.html"
+        page.write_text(
+            "<html><body style='margin:0;background:transparent'><div id='c' style='position:absolute;inset:0;background:#234'></div>"
+            "<script>window.seekTo=(t)=>{window.__ready=false;document.getElementById('c').style.opacity=t<0.5?1:0.4;"
+            "requestAnimationFrame(()=>{window.__ready=true;});};window.__ready=true;</script></body></html>",
+            encoding="utf-8",
+        )
+        background = _video(folder / "bg.mp4", seconds=2, size="320x180")
+        out = folder / "out.mp4"
+        capture_html_to_mp4(page, out, 320, 180, 10, 1.0, folder / "cap.log", background_video=background)
+        _black, _silence, video_sec = review_tools.analyse_media(out, 1.0)
+        self.assertAlmostEqual(video_sec, 1.0, places=2, msg="every frame survives the switch from opaque to see-through")
+        self.assertNotIn("Reconfiguring filter graph", (folder / "cap.log").read_text(encoding="utf-8", errors="replace"))
+
     def test_tiles_light_one_at_a_time_after_the_intro_line(self):
         project = _STORE.load(_project("Tiles"))
         scene = parse_scene({"scene_id": _STORE.new_scene_id(), **TILES})
@@ -448,6 +467,9 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(any("fade" in item for item in notes), notes)
         problems, _notes = review_tools.check_render(Path("x.mp4"), self.TIMELINE, [], [], 23.0)
         self.assertTrue(any("timeline expects" in item for item in problems))
+        problems, _notes = review_tools.check_render(Path("x.mp4"), None, [], [], 20.0, video_sec=8.0)
+        self.assertTrue(any("picture stops at 8.0s" in item for item in problems), problems)
+        self.assertEqual(review_tools.check_render(Path("x.mp4"), None, [], [], 20.0, video_sec=19.8)[0], [])
 
     def test_contact_sheet_and_verify_on_a_real_file(self):
         project_id = _project("Review")
@@ -461,6 +483,39 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in out.iterdir()), ["review-sheet.png", "review.mp4"], "frame grabs are not left in out/")
         verify = server.demo_verify_render(project_id=project_id)
         self.assertIn("no timeline.json", verify)
+
+
+class RenderLockTests(unittest.TestCase):
+    def test_second_render_waits_and_stale_locks_are_taken_over(self):
+        import threading
+        import time
+
+        from demo_studio_mcp import render_jobs
+
+        folder = Path(tempfile.mkdtemp(dir=_TMP))
+        order: list[str] = []
+        saved = render_jobs.LOCK_POLL_SEC
+        render_jobs.LOCK_POLL_SEC = 0.05
+        try:
+            def second():
+                with render_jobs.project_render_lock(folder, on_wait=lambda: order.append("waiting")):
+                    order.append("second")
+
+            with render_jobs.project_render_lock(folder):
+                worker = threading.Thread(target=second)
+                worker.start()
+                time.sleep(0.3)
+                order.append("first done")
+            worker.join(5)
+            self.assertEqual(order, ["waiting", "first done", "second"])
+            self.assertFalse((folder / "render.lock").exists(), "the lock is released")
+            import socket
+
+            (folder / "render.lock").write_text(f"999999@{socket.gethostname()}:1", encoding="utf-8")
+            with render_jobs.project_render_lock(folder, on_wait=lambda: self.fail("a dead owner's lock must not block")):
+                pass
+        finally:
+            render_jobs.LOCK_POLL_SEC = saved
 
 
 class MusicBedTests(unittest.TestCase):

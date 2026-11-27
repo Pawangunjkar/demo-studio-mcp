@@ -29,6 +29,8 @@ _READ = ToolAnnotations(read_only_hint=True)
 BLACK = re.compile(r"black_start:([\d.]+)\s+black_end:([\d.]+)")
 SILENCE_START = re.compile(r"silence_start:\s*([\d.]+)")
 SILENCE_END = re.compile(r"silence_end:\s*([\d.]+)")
+FRAMES = re.compile(r"^frame=(\d+)", re.MULTILINE)
+STREAM_FPS = re.compile(r"Video:.*?, (\d+(?:\.\d+)?) fps")
 
 
 def latest_render(project_folder: Path, mp4_path: str | None) -> Path:
@@ -78,6 +80,10 @@ def build_contact_sheet(mp4: Path, picks: list[tuple[float, str]], columns: int,
             png = frames_dir / f"f{index:03d}.png"
             cmd = [require_ffmpeg(), "-y", "-ss", f"{stamp:.3f}", "-i", str(mp4), "-frames:v", "1", "-vf", f"scale={thumb_width}:-2", str(png)]
             run_ffmpeg(cmd, frames_dir / "sheet.log", 60)
+            if not png.is_file():
+                size = thumbs[0][0].size if thumbs else (thumb_width, thumb_width * 9 // 16)
+                thumbs.append((Image.new("RGB", size, (60, 0, 0)), stamp, label + " (no picture)"))
+                continue
             with Image.open(png) as frame:
                 thumbs.append((frame.convert("RGB"), stamp, label))
     if not thumbs:
@@ -119,10 +125,10 @@ def _spans(text: str, start: re.Pattern, end: re.Pattern, total: float) -> list[
     return spans
 
 
-def analyse_media(mp4: Path, duration: float) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Black picture spans and silent audio spans, from one ffmpeg pass."""
+def analyse_media(mp4: Path, duration: float) -> tuple[list[tuple[float, float]], list[tuple[float, float]], float | None]:
+    """Black picture spans, silent audio spans, and seconds of decodable video, from one ffmpeg pass."""
     cmd = [
-        require_ffmpeg(), "-hide_banner", "-nostats", "-i", str(mp4),
+        require_ffmpeg(), "-hide_banner", "-nostats", "-progress", "pipe:1", "-i", str(mp4),
         "-vf", "blackdetect=d=0.5:pix_th=0.08", "-af", "silencedetect=noise=-45dB:d=0.5", "-f", "null", "-",
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=max(120, duration * 3), check=False)
@@ -130,17 +136,23 @@ def analyse_media(mp4: Path, duration: float) -> tuple[list[tuple[float, float]]
         raise RuntimeError(f"ffmpeg analysis failed: {proc.stderr[-600:]}")
     black = [(float(a), float(b)) for a, b in BLACK.findall(proc.stderr)]
     silence = _spans(proc.stderr, SILENCE_START, SILENCE_END, duration)
-    return black, silence
+    frames, fps = FRAMES.findall(proc.stdout or ""), STREAM_FPS.search(proc.stderr)
+    video_sec = int(frames[-1]) / float(fps.group(1)) if frames and fps and float(fps.group(1)) > 0 else None
+    return black, silence, video_sec
 
 
 def overlap(a: tuple[float, float], spans: list[tuple[float, float]]) -> float:
     return sum(max(0.0, min(a[1], b[1]) - max(a[0], b[0])) for b in spans)
 
 
-def check_render(mp4: Path, timeline: dict[str, Any] | None, black, silence, duration: float) -> tuple[list[str], list[str]]:
+def check_render(
+    mp4: Path, timeline: dict[str, Any] | None, black, silence, duration: float, video_sec: float | None = None
+) -> tuple[list[str], list[str]]:
     """Problems (should be fixed) and notes (expected, for information)."""
     problems: list[str] = []
     notes: list[str] = []
+    if video_sec is not None and video_sec < duration - 0.5:
+        problems.append(f"the picture stops at {video_sec:.1f}s but the file runs {duration:.1f}s (missing or undecodable video frames)")
     if timeline:
         expected = float(timeline.get("duration_sec") or 0)
         if expected and abs(expected - duration) > 0.3:
@@ -252,8 +264,8 @@ def register_review_tools(mcp, store: ProjectStore) -> None:
             info = probe_media(mp4)
             duration = float(info.get("duration") or 0)
             timeline = read_timeline(mp4)
-            black, silence = analyse_media(mp4, duration)
-            problems, notes = check_render(mp4, timeline, black, silence, duration)
+            black, silence, video_sec = analyse_media(mp4, duration)
+            problems, notes = check_render(mp4, timeline, black, silence, duration, video_sec)
             if transcribe and timeline:
                 more, extra = transcript_check(mp4, timeline, whisper_model)
                 problems += more

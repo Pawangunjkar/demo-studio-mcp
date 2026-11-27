@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Slides over video lost frames when the window opened.** Chrome writes RGB PNGs while a page is fully opaque and RGBA once a hole appears; the switch made ffmpeg rebuild its filter graph and drop 0.3-0.4 s of frames at every demo_split reveal. Transparent captures are now piped as raw RGBA. The renderer version is bumped so affected clips re-render.
+- **Two renders of one project no longer corrupt each other.** Renders from different server or script processes wrote the same scene files at once (seen as a final video whose picture stopped after 35 s). A per-project `render.lock` makes a second render wait; a lock left by a dead process is taken over.
+- `demo_verify_render` reports a picture that stops before the end of the file (it only checked the container length before), and the contact sheet draws a placeholder instead of failing when a frame cannot be decoded.
 - Background music ducking used the narration stream twice in one filter graph; it is now split once for the sidechain key, and loudness is normalised after the music and voice are mixed instead of before.
 - The stdio test waits for the `tools/list` reply before closing stdin, so it no longer fails on a busy machine.
 - Starting a second server process on the same `DEMO_STUDIO_HOME` no longer marks the other process's live renders as `failed` (`interrupted_by_restart`). Jobs now record `owner_pid` / `owner_host`; recovery only fails jobs whose owner process is gone (legacy jobs without an owner keep the old behavior). Stale `queued` jobs from a dead process are now failed too, instead of staying queued forever.

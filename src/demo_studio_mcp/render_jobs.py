@@ -16,13 +16,64 @@ import os
 import socket
 import sys
 import threading
+import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from demo_studio_mcp.models import Project, RenderJob
 from demo_studio_mcp.project_store import ProjectStore, _atomic_write, utc_now
 
 _FINAL_STATES = ("succeeded", "failed", "cancelled")
+
+
+LOCK_POLL_SEC = 2.0
+
+
+@contextmanager
+def project_render_lock(folder: Path, check=None, on_wait=None):
+    """One render per project at a time, across server processes: renders share scene files and caches.
+
+    A second render waits while the lock owner is alive; a lock left by a dead process is taken over.
+    check() is called while waiting (it raises to cancel); on_wait() once when waiting starts.
+    """
+    lock = folder / "render.lock"
+    me = f"{os.getpid()}@{socket.gethostname()}:{threading.get_ident()}"
+    waited = False
+    while True:
+        try:
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                owner = lock.read_text(encoding="utf-8").strip()
+            except OSError:
+                owner = ""
+            pid, _, rest = owner.partition("@")
+            host = rest.split(":", 1)[0]
+            if not owner or (host == socket.gethostname() and not (pid.isdigit() and pid_alive(int(pid)))):
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+                continue
+            if not waited and on_wait:
+                on_wait()
+            waited = True
+            if check:
+                check()
+            time.sleep(LOCK_POLL_SEC)
+            continue
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(me)
+        break
+    try:
+        yield
+    finally:
+        try:
+            if lock.read_text(encoding="utf-8").strip() == me:
+                lock.unlink()
+        except OSError:
+            pass
 
 
 def pid_alive(pid: int) -> bool:

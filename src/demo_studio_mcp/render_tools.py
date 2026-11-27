@@ -77,6 +77,7 @@ from demo_studio_mcp.subtitles import (
     write_vtt,
 )
 from demo_studio_mcp.music import builtin_bed, builtin_name
+from demo_studio_mcp.render_jobs import project_render_lock
 from demo_studio_mcp.narration import (
     anchor_time,
     apply_pronunciations,
@@ -437,6 +438,11 @@ class DraftStore:
 def render_storyboard(project: Project, store: ProjectStore, job: RenderJob, progress, cancel) -> dict:
     if not project.scenes:
         raise RuntimeError("the project has no scenes")
+    with project_render_lock(Path(project.folder), lambda: _check(cancel), lambda: progress("waiting_for_slot", 0, None)):
+        return _render_storyboard(project, store, job, progress, cancel)
+
+
+def _render_storyboard(project: Project, store: ProjectStore, job: RenderJob, progress, cancel) -> dict:
     if job.draft:
         store = DraftStore(store, project)
         project = draft_project(project)

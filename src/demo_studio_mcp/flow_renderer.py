@@ -9,6 +9,7 @@ pipeline. Playwright video recording is not used for these scenes.
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 import subprocess
@@ -281,8 +282,12 @@ def capture_html_to_mp4(
     frames = max(1, round(duration * fps))
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [ffmpeg, "-y", "-f", "image2pipe", "-c:v", "png", "-framerate", str(fps), "-i", "-"]
-    if background_video is not None:
+    if background_video is None:
+        cmd = [ffmpeg, "-y", "-f", "image2pipe", "-c:v", "png", "-framerate", str(fps), "-i", "-"]
+    else:
+        # Raw RGBA keeps one pixel format: Chrome writes RGB PNGs for fully opaque frames, and the
+        # switch to RGBA when a hole opens makes ffmpeg rebuild the graph and drop frames.
+        cmd = [ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}", "-framerate", str(fps), "-i", "-"]
         cmd += [
             "-stream_loop",
             "-1",
@@ -381,6 +386,16 @@ def _cover(width: int, height: int) -> str:
     return f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
 
 
+def _rgba_bytes(png: bytes, width: int, height: int) -> bytes:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as image:
+        rgba = image.convert("RGBA")
+    if rgba.size != (width, height):
+        rgba = rgba.resize((width, height))
+    return rgba.tobytes()
+
+
 def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress, transparent: bool = False) -> None:
     """Pipe one screenshot per frame. Once the page reports window.__staticFrom, the last frame is reused."""
     from playwright.sync_api import sync_playwright
@@ -413,6 +428,8 @@ def _pump_frames(html_path, width, height, fps, frames, proc, cancel, progress, 
             page.evaluate("(t) => window.seekTo(t)", stamp)
             page.wait_for_function("() => window.__ready === true", timeout=10000)
             frame = page.screenshot(type="png", omit_background=transparent)
+            if transparent:
+                frame = _rgba_bytes(frame, width, height)
             if static_from is not None and stamp >= static_from:
                 still = frame
             proc.stdin.write(frame)
