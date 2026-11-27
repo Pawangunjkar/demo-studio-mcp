@@ -18,7 +18,7 @@
 - [Installation & Setup](#-installation--setup)
 - [Configuring Your AI Client](#-configuring-your-ai-client)
 - [Environment Variables](#-environment-variables)
-- [Complete Tool Reference (24 tools)](#-complete-tool-reference-24-tools)
+- [Complete Tool Reference (28 tools)](#-complete-tool-reference-28-tools)
 - [MCP Prompts & Resources](#-mcp-prompts--resources)
 - [Example Workflow](#-example-workflow)
 - [Security Best Practices](#-security-best-practices)
@@ -50,6 +50,7 @@ Instead of recording raw desktop screens, **Demo Studio MCP Server** builds soft
 | **PowerPoint (.pptx) Export** | Pure-Python 16:9 OOXML presentation generator (`demo_export_presentation`) that turns any storyboard into a themed deck with an optional agenda slide, `overview` or `step_by_step` flow slides, screenshot/video visuals, and narration in Speaker Notes. |
 | **TTS & Punctuation-Safe Captions** | Word-level alignment (`edge-tts` WordBoundary events or duration estimation) with `align_words_to_script` restoring script punctuation; writes SRT/VTT sidecars and optional lower-third or word-highlight ASS burned subtitles. |
 | **FFmpeg Composition** | Normalizes clips to target resolution/fps, joins with `xfade`/`acrossfade` transitions or concat demuxer, applies loudness normalization (`loudnorm` with digital-silence guard) and optional background-music ducking, and cleans temporary work files from `scenes/_compose/` after writing deliverables to `out/`. |
+| **Themes, Backdrops & Flow Styles** | 25 built-in themes, thousands more generated from any colour (`gen-2563eb-dark-triadic-aurora`) or mood (`mood-calm`), and custom JSON themes an LLM can create with `demo_create_theme`. 13 canvas backdrops (aurora, mesh, waves, particles, bokeh, blueprint, …), per-scene backdrop overrides, and flow-diagram styles (node shape/fill/border, straight/elbow/bezier edges, dashed or marching lines, packet shape) in six directions including `radial`. |
 | **Background Jobs & Previews** | Asynchronous `JobManager` worker threads with progress percentages, cancellation support, and single-frame `demo_preview_frame` inspection before rendering. |
 
 ---
@@ -61,7 +62,7 @@ AI Client (Cursor, Claude, Antigravity, VS Code, Windsurf)
         │
         │  MCP (stdio by default, or streamable-http / sse)
         ▼
-demo_studio_mcp.server (MCPServer — 24 tools, 3 prompts, 3 resources, /health)
+demo_studio_mcp.server (MCPServer — 28 tools, 4 prompts, 3 resources, /health)
         ├── ProjectStore (project_store.py, models.py)
         │     ├── Stores storyboard in <project>/project.json (atomic writes)
         │     ├── Copies external media into <project>/assets/
@@ -97,6 +98,8 @@ demo-studio-mcp/
 │   ├── __main__.py              # `python -m demo_studio_mcp` entry point
 │   ├── server.py                # MCPServer setup, Category 1-2 tools, /health, CLI transport
 │   ├── models.py                # Pydantic storyboard/scene/theme models & RENDERER_VERSION
+│   ├── themes.py                # Theme presets, colour generator, custom theme library, CSS variables
+│   ├── theme_tools.py           # List/create/preview/delete theme tools
 │   ├── project_store.py         # Project CRUD, atomic JSON writes, asset copy, content hashing
 │   ├── scene_tools.py           # Title, screenshot, reorder, and delete scene tools
 │   ├── flow_tools.py            # FlowSpec validation and flow diagram scene tool
@@ -117,7 +120,7 @@ demo-studio-mcp/
 │   └── templates/               # Jinja2 HTML/SVG templates, cursor overlay JS, vendored GSAP
 ├── examples/
 │   └── build_sample_demo.py     # End-to-end 1080p sample storyboard + cache-hit check
-├── tests/                       # 54 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX, enterprise TLS)
+├── tests/                       # 105 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX, enterprise TLS)
 ├── pyproject.toml               # Hatchling build config + `demo-studio-mcp` console script + ruff T20
 ├── Dockerfile                   # Streamable HTTP container with FFmpeg + Chromium
 ├── mcpize.yaml                  # Hosted HTTP runtime config
@@ -227,6 +230,7 @@ All settings are optional — see [`.env.example`](.env.example).
 | `DEMO_STUDIO_BROWSER_CHANNEL` | `auto` | `auto` (Playwright Chromium, then Chrome/Edge fallback), `chromium`, `chrome`, or `msedge`. Set `chrome`/`msedge` if Chromium downloads are blocked. |
 | `DEMO_STUDIO_RENDER_WORKERS` | `1` | Maximum concurrent renders per server process, for both async jobs and `async_mode=false` renders. |
 | `DEMO_STUDIO_SCENE_WORKERS` | CPU cores ÷ 4 (1–3) | Scenes rendered in parallel inside one render (1–8). Lower it on small machines. |
+| `DEMO_STUDIO_THEMES_DIR` | unset | Extra folder of shared `*.json` themes (read-only); new themes are saved to `DEMO_STUDIO_HOME/themes`. |
 | `DEMO_STUDIO_ALLOW_FILE_URLS` | unset | Set to `1` to allow `file://` URLs in `demo_record_web_clip`. |
 | `OPENAI_API_KEY` | unset | Optional OpenAI TTS key. |
 | `ELEVENLABS_API_KEY` | unset | Optional ElevenLabs TTS key. |
@@ -235,7 +239,7 @@ All settings are optional — see [`.env.example`](.env.example).
 
 ---
 
-## 🧰 Complete Tool Reference (24 tools)
+## 🧰 Complete Tool Reference (28 tools)
 
 All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
@@ -251,10 +255,10 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `demo_create_project` | `name`, `output_dir?`, `theme`, `aspect_ratio`, `resolution?`, `fps` | Creates a project (`saas-dark`, `saas-light`, `terminal`, `minimal`; `16:9`, `9:16`, `1:1`; `24`/`30`/`60` fps). |
+| `demo_create_project` | `name`, `output_dir?`, `theme`, `aspect_ratio`, `resolution?`, `fps` | Creates a project with any theme (built-in, `gen-…`, `mood-…`, or custom; see Category 8), `16:9`, `9:16`, or `1:1`, at `24`/`30`/`60` fps. |
 | `demo_list_projects` | *(none)* | Lists project IDs, names, scene counts, and timestamps. |
 | `demo_get_project` | `project_id` | Returns settings, scene cache status table, and full project JSON. |
-| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?` | Changes brand colours (hex), font, default voice, fps, transition, and padding. A theme change resets the palette unless colours are passed too. Affected scenes re-render. |
+| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `backdrop?`, `flow_style?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?` | Changes theme, brand colours (hex/rgb), font, project-wide backdrop and flow style, voice, fps, transition, and padding. A theme change clears colour overrides unless colours are passed too; `'theme'` resets a single override. Affected scenes re-render. |
 | `demo_delete_project` | `project_id`, `confirm` | Dry-run preview unless `confirm=true`. |
 
 ### Category 3: Title, Summary & Screenshot Scenes (3)
@@ -309,6 +313,23 @@ Video clip details:
 | `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
 | `demo_export_presentation` | `project_id`, `flow_mode`, `include_agenda`, `include_notes`, `render_visuals`, `output_path?` | Exports a themed 16:9 PowerPoint (`.pptx`) deck with `overview` or `step_by_step` flows, optional agenda slide, and Speaker Notes. |
 
+### Category 8: Themes (4)
+
+| Tool | Parameters | Description |
+|---|---|---|
+| `demo_list_themes` | `query?`, `mode?` | Lists built-in and custom themes (filter by text or `dark`/`light`) and explains the `gen-…` / `mood-…` generators. |
+| `demo_create_theme` | `name`, `extends?`, `base_color?`, `mode?`, `mood?`, `harmony?`, `palette?`, `backdrop?`, `node_style?`, `edge_style?`, `packet_style?`, `font?`, `heading_font?`, `title_layout?`, `corner_radius?`, `label?`, `description?`, `overwrite?` | Saves a reusable JSON theme. Start from a theme, a colour, or a mood, then override any part. Low-contrast palettes return warnings. |
+| `demo_preview_theme` | `theme`, `kind`, `at_sec?` | Renders a 1280×720 PNG of the theme on a `title`, `summary`, or `flow` sample scene. |
+| `demo_delete_theme` | `name`, `confirm` | Deletes a custom theme (dry run unless `confirm=true`; lists projects that still use it). |
+
+Theme names:
+
+- **Built-in (25):** `saas-dark`, `saas-light`, `terminal`, `minimal`, `midnight-aurora`, `ocean`, `sunset`, `forest`, `neon-cyber`, `blueprint`, `paper`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `github-dark`, `github-light`, `corporate`, `glass`, `mono-light`, `high-contrast`, `pastel`, `royal`, `ember`, `matrix`.
+- **Generated:** `gen-<rrggbb>[-dark|-light][-<harmony>][-<backdrop>]`, where harmony is `complementary`, `analogous`, `triadic`, `split`, or `mono`; and `mood-<mood>[-dark|-light]` (`calm`, `energetic`, `luxury`, `playful`, `technical`, …). Colours are nudged to meet WCAG text contrast.
+- **Custom:** anything saved by `demo_create_theme`, plus JSON files in `DEMO_STUDIO_THEMES_DIR`.
+
+Per-scene looks: `theme_override` and `backdrop` on title, summary, and flow scenes; `layout` (`center`, `left`, `split`) on title cards; `flow_spec.layout` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `radial`, `auto`) and `flow_spec.style` (`node`, `edge`, `packet`) on flow diagrams.
+
 ---
 
 ## 🧩 MCP Prompts & Resources
@@ -317,10 +338,11 @@ Video clip details:
   - `plan_demo_from_codebase(repo_path, audience, length_sec)` — guides an agent to map architecture and assemble a full storyboard.
   - `design_animated_flow(system_description)` — generates and validates a `FlowSpec` JSON object.
   - `plan_presentation_from_demo(project_id, audience)` — organizes summary slides, speaker notes, and `.pptx` export for leadership/engineering presentations.
+  - `design_theme(brand, mood, audience)` — turns a brand or mood into a saved, previewed theme and applies it.
 - **Resources:**
   - `demo://projects` — JSON list of projects under `DEMO_STUDIO_HOME`.
   - `demo://project/{project_id}/storyboard` — Markdown scene table and narration scripts.
-  - `demo://presets/themes` — Theme CSS variables and brand defaults.
+  - `demo://presets/themes` — Every built-in and custom theme spec, plus the generator name syntax.
 
 ---
 
@@ -374,7 +396,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**84 tests**) covers models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
+The test suite (**105 tests**) covers the theme engine (presets, generated and custom themes, contrast, every backdrop style, flow styles and directions, title layouts, theme previews), models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
 
 ---
 

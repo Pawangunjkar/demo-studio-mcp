@@ -9,6 +9,7 @@
     margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden;
     background: {{ "transparent" if transparent else "var(--bg)" }}; color: var(--text); font-family: {{ font }};
   }
+  body { background: transparent; }
   #stage {
     width: 100%; height: 100%;
     padding: {{ (height * 0.09)|round }}px {{ (width * 0.08)|round }}px;
@@ -21,7 +22,7 @@
     margin-bottom: {{ (height * 0.015)|round }}px;
   }
   h1 {
-    font-size: {{ (height * 0.056)|round }}px; margin: 0 0 {{ (height * 0.012)|round }}px;
+    font-family: {{ heading_font }}; font-size: {{ (height * 0.056)|round }}px; margin: 0 0 {{ (height * 0.012)|round }}px;
     line-height: 1.1;
   }
   .subtitle {
@@ -29,7 +30,7 @@
   }
   .accent-bar {
     width: {{ (width * 0.07)|round }}px; height: 5px; border-radius: 99px;
-    background: var(--primary); margin-top: {{ (height * 0.022)|round }}px;
+    background: linear-gradient(90deg, var(--primary), var(--accent)); margin-top: {{ (height * 0.022)|round }}px;
   }
   .items {
     display: {{ "grid" if layout == "cards" else "flex" }};
@@ -43,13 +44,13 @@
   }
   .item {
     display: flex; align-items: flex-start; gap: {{ (width * 0.014)|round }}px;
-    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
     padding: {{ (height * 0.022)|round }}px {{ (width * 0.02)|round }}px;
   }
   .num {
     flex: 0 0 auto;
     width: {{ (height * 0.042)|round }}px; height: {{ (height * 0.042)|round }}px;
-    border-radius: 10px; background: var(--primary); color: var(--text);
+    border-radius: 10px; background: var(--primary); color: var(--on-primary);
     display: flex; align-items: center; justify-content: center;
     font-weight: 700; font-size: {{ (height * 0.022)|round }}px;
   }
@@ -60,6 +61,7 @@
 </style>
 </head>
 <body>
+  {% include "_backdrop.html.j2" %}
   {% include "_background.html.j2" %}
   <div id="stage">
     <div class="header">
@@ -87,12 +89,13 @@
     items.forEach((el, idx) => {
       master.from(el, {opacity: 0, y: 18, duration: 0.4, ease: "power2.out"}, 0.35 + idx * spread);
     });
-    window.__staticFrom = master.duration() + 0.05;
+    if (!window.__backdropAnimated) window.__staticFrom = master.duration() + 0.05;
     master.to({}, {duration: DURATION});
     window.__ready = false;
     window.seekTo = function(t) {
       window.__ready = false;
       master.pause(Math.max(0, t));
+      if (window.__backdropAt) window.__backdropAt(t);
       requestAnimationFrame(() => { window.__ready = true; });
     };
     document.fonts.ready.then(() => requestAnimationFrame(() => { window.__ready = true; }));

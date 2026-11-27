@@ -18,6 +18,8 @@ from pydantic import Field, ValidationError
 from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS
 from demo_studio_mcp.models import Callout, KenBurns, PixelRect, ScreenshotScene, SummaryScene, TitleScene, parse_scene
 from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok
+from demo_studio_mcp.theme_tools import parse_json_object
+from demo_studio_mcp.themes import resolve_theme
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
@@ -25,6 +27,11 @@ _DESTROY = ToolAnnotations(destructive_hint=True)
 _BADGE_CASE = "auto keeps deliberate mixed case such as aOS and uppercases the rest; upper; or as_typed."
 _BACKGROUND = "Optional image (PNG, JPG, WebP) or video (MP4, MOV, WebM, MKV) behind the scene. It is copied into the project."
 _DIM = "How strongly the theme background colour covers the background media, 0 to 0.95."
+_THEME_OVERRIDE = (
+    "Optional theme for this scene only (any name from demo_list_themes or a generated gen-/mood- name). "
+    "It is used as designed, without the project's brand overrides."
+)
+_BACKDROP = 'Optional JSON override of the theme backdrop for this scene, e.g. {"style": "particles", "animated": true}.'
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 PATCH_LOCKED = {
@@ -42,6 +49,14 @@ def background_asset(store: ProjectStore, project, path: str | None) -> str | No
     if suffix not in IMAGE_EXTS | VIDEO_EXTS:
         raise ValueError(f"unsupported background type {suffix or '(none)'}; use an image or MP4/MOV/WebM/MKV video")
     return store.copy_asset(path, project)
+
+
+def check_theme(name: str | None) -> str | None:
+    """Return the theme name if it resolves; raise ValueError with suggestions otherwise."""
+    if not name:
+        return None
+    resolve_theme(name)
+    return name
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
@@ -72,6 +87,8 @@ def apply_scene_patch(store: ProjectStore, project, scene, patch: dict[str, Any]
         patch[key] = background_asset(store, project, patch[key]) if key == "background_path" else store.copy_asset(patch[key], project)
     if "narration_script" in patch:
         patch["narration_script"] = (patch["narration_script"] or "").strip() or None
+    if patch.get("theme_override"):
+        check_theme(patch["theme_override"])
     merged = _deep_merge(scene.model_dump(mode="json", by_alias=True), patch)
     if "flow_spec" in patch:
         from demo_studio_mcp.flow_tools import validate_flow_payload
@@ -109,6 +126,9 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         badge_case: Annotated[str, Field(description=_BADGE_CASE)] = "auto",
         background_path: Annotated[str | None, Field(description=_BACKGROUND)] = None,
         background_dim: Annotated[float, Field(description=_DIM)] = 0.55,
+        layout: Annotated[str | None, Field(description="center, left, or split. Default comes from the theme.")] = None,
+        theme_override: Annotated[str | None, Field(description=_THEME_OVERRIDE)] = None,
+        backdrop: Annotated[str | None, Field(description=_BACKDROP)] = None,
     ) -> str:
         """
         Append a title, section, or outro card.
@@ -135,11 +155,14 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 requested_duration_sec=duration_sec,
                 background_path=background_asset(store, project, background_path),
                 background_dim=background_dim,
+                layout=layout,  # type: ignore[arg-type]
+                theme_override=check_theme(theme_override),
+                backdrop=parse_json_object(backdrop, "backdrop") or None,
             )
             project.scenes.append(scene)
             store.save(project)
         except Exception as exc:
-            return fmt_err(str(exc), "check project_id, badge_case, and background_path")
+            return fmt_err(str(exc), "check project_id, badge_case, layout, theme_override, backdrop, and background_path")
         return fmt_ok("Title scene added", [f"scene_id: {scene.scene_id}", f"style: {style}"], {"scene_id": scene.scene_id})
 
     @mcp.tool(structured_output=False)
@@ -201,6 +224,8 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         badge_case: Annotated[str, Field(description=_BADGE_CASE)] = "auto",
         background_path: Annotated[str | None, Field(description=_BACKGROUND)] = None,
         background_dim: Annotated[float, Field(description=_DIM)] = 0.55,
+        theme_override: Annotated[str | None, Field(description=_THEME_OVERRIDE)] = None,
+        backdrop: Annotated[str | None, Field(description=_BACKDROP)] = None,
     ) -> str:
         """
         Append a structured summary/bullet slide for both video renders and PowerPoint decks.
@@ -226,6 +251,8 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
                 requested_duration_sec=duration_sec,
                 background_path=background_asset(store, project, background_path),
                 background_dim=background_dim,
+                theme_override=check_theme(theme_override),
+                backdrop=parse_json_object(backdrop, "backdrop") or None,
             )
             project.scenes.append(scene)
             store.save(project)
@@ -263,6 +290,8 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
         Examples:
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_flow", patch='{"flow_spec": {"camera_mode": "static"}}')
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_title", patch='{"badge_text": "aOS", "background_path": "C:/media/loop.mp4"}')
+            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_title", patch='{"theme_override": "royal", "layout": "split", "backdrop": {"style": "bokeh", "animated": true}}')
+            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_flow", patch='{"flow_spec": {"layout": "radial", "style": {"edge": {"curve": "elbow", "arrow": true}}}}')
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_clip", patch='{"speed_mode": "fit", "zoom_regions": [{"start_sec": 2, "end_sec": 6, "x": 0, "y": 0, "w": 960, "h": 540}]}')
         """
         try:

@@ -101,6 +101,10 @@ class StdioTests(unittest.TestCase):
             "demo_get_render_status",
             "demo_cancel_render",
             "demo_export_presentation",
+            "demo_list_themes",
+            "demo_create_theme",
+            "demo_preview_theme",
+            "demo_delete_theme",
         }
         self.assertEqual(set(names), required)
         for tool in listed:

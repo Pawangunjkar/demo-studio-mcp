@@ -14,7 +14,7 @@ from pathlib import Path
 from markupsafe import Markup
 from PIL import Image
 
-from demo_studio_mcp.flow_renderer import ENV, _css, _write_html
+from demo_studio_mcp.flow_renderer import ENV, _write_html, theme_vars
 from demo_studio_mcp.models import Project, ScreenshotScene
 
 
@@ -48,12 +48,13 @@ def render_screenshot_html(project: Project, scene: ScreenshotScene, duration: f
         }
         for item in scene.highlights
     ]
+    looks = theme_vars(project, scene)
+    for key in ("flow_style", "title_layout", "heading_font", "corner_radius"):
+        looks.pop(key)
     callouts = [{"x": item.x * scale, "y": item.y * scale, "text": item.text} for item in scene.callouts]
     html = ENV.get_template("screenshot_annotated.html.j2").render(
-        css=Markup(_css(settings.theme, settings.brand)),
         width=frame_w,
         height=frame_h,
-        font=settings.font_family,
         image_uri=Markup(image.resolve().as_uri()),
         display_w=display_w,
         display_h=display_h,
@@ -68,6 +69,9 @@ def render_screenshot_html(project: Project, scene: ScreenshotScene, duration: f
         pan_y0=pan_y0,
         pan_x1=pan_x1,
         pan_y1=pan_y1,
+        background_layer=False,
+        transparent=False,
+        **looks,
     )
     return _write_html(folder, html)
 

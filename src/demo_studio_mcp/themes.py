@@ -1,0 +1,621 @@
+"""
+Theme engine for Demo Studio MCP.
+
+Author: Pawan Gunjkar (pawangunjkar@gmail.com)
+
+A theme is a palette plus fonts, a procedural backdrop, and flow diagram styles
+(node, edge, packet). Themes come from three places, resolved in this order:
+
+1. Custom themes saved as JSON in DEMO_STUDIO_HOME/themes (and any folder listed in
+   DEMO_STUDIO_THEMES_DIR), created with demo_create_theme.
+2. Curated built-in presets.
+3. Generated names, built on demand from a colour or a mood:
+   gen-<rrggbb>[-dark|-light][-<harmony>][-<backdrop>]   e.g. gen-e6007e-dark-triadic-aurora
+   mood-<mood>[-dark|-light]                              e.g. mood-futuristic-dark
+"""
+
+from __future__ import annotations
+
+import colorsys
+import difflib
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from demo_studio_mcp.models import (
+    BACKDROP_STYLES,
+    THEME_NAME_PATTERN,
+    UNSAFE_FONT,
+    Backdrop,
+    Brand,
+    Color,
+    EdgeStyle,
+    NodeStyle,
+    PacketStyle,
+)
+
+FONT_STACKS = {
+    "sans": "Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+    "serif": "Georgia, Cambria, 'Times New Roman', serif",
+    "mono": "'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace",
+    "rounded": "Nunito, 'Segoe UI Variable Display', 'Segoe UI', Arial, sans-serif",
+    "condensed": "Bahnschrift, 'Arial Narrow', 'Segoe UI', sans-serif",
+    "display": "'Segoe UI Black', 'Arial Black', 'Segoe UI', sans-serif",
+}
+DEFAULT_FONT = FONT_STACKS["sans"]
+_UNSAFE_FONT = re.compile(UNSAFE_FONT)
+HARMONIES = ("analogous", "complementary", "triadic", "split", "mono")
+_HARMONY_SHIFT = {"analogous": 35, "complementary": 180, "triadic": 120, "split": 150, "mono": 0}
+
+
+class Palette(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    bg: Color
+    bg2: Color
+    text: Color
+    muted: Color
+    primary: Color
+    accent: Color
+    card: Color
+    line: Color
+    caption_bg: Color
+
+
+class ThemeSpec(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(pattern=THEME_NAME_PATTERN)
+    label: str = Field(max_length=60)
+    description: str = Field(default="", max_length=240)
+    mode: Literal["dark", "light"] = "dark"
+    palette: Palette
+    font_family: str | None = None
+    heading_font: str | None = None
+    corner_radius: float = Field(default=16, ge=0, le=40)
+    title_layout: Literal["center", "left", "split"] = "center"
+    backdrop: Backdrop = Field(default_factory=Backdrop)
+    node: NodeStyle = Field(default_factory=NodeStyle)
+    edge: EdgeStyle = Field(default_factory=EdgeStyle)
+    packet: PacketStyle = Field(default_factory=PacketStyle)
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("font_family", "heading_font")
+    @classmethod
+    def safe_font(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value or len(value) > 160 or _UNSAFE_FONT.search(value):
+            raise ValueError("fonts must be a plain CSS font list or one of " + ", ".join(FONT_STACKS))
+        return value
+
+
+def _p(bg, bg2, text, muted, primary, accent, card, line, caption) -> dict[str, str]:
+    return {
+        "bg": bg, "bg2": bg2, "text": text, "muted": muted, "primary": primary,
+        "accent": accent, "card": card, "line": line, "caption_bg": caption,
+    }
+
+
+def _preset(name: str, label: str, mode: str, palette: dict, description: str, tags: list[str], **extra) -> ThemeSpec:
+    return ThemeSpec(name=name, label=label, mode=mode, palette=Palette(**palette), description=description, tags=tags, **extra)
+
+
+BUILTIN: dict[str, ThemeSpec] = {
+    spec.name: spec
+    for spec in (
+        _preset("saas-dark", "SaaS Dark", "dark",
+                _p("#0B1020", "#141C36", "#F8FAFC", "#94A3B8", "#6366F1", "#22D3EE", "#151B2E", "#334155", "rgba(8, 12, 24, 0.82)"),
+                "The original indigo and cyan product look.", ["product", "default"]),
+        _preset("saas-light", "SaaS Light", "light",
+                _p("#F8FAFC", "#EEF2FF", "#0F172A", "#475569", "#4F46E5", "#0891B2", "#FFFFFF", "#E2E8F0", "rgba(255, 255, 255, 0.9)"),
+                "Clean light product look.", ["product", "light"]),
+        _preset("terminal", "Terminal", "dark",
+                _p("#0C0F0A", "#121A10", "#D1FAE5", "#6EE7B7", "#22C55E", "#A3E635", "#11180F", "#1F3A24", "rgba(6, 12, 8, 0.88)"),
+                "Green-on-black console.", ["developer", "mono"], font_family="mono", node={"shape": "sharp"}),
+        _preset("minimal", "Minimal", "dark",
+                _p("#111111", "#1A1A1A", "#FAFAFA", "#A3A3A3", "#E5E5E5", "#F5F5F5", "#1C1C1C", "#2E2E2E", "rgba(0, 0, 0, 0.75)"),
+                "Greyscale, nothing extra.", ["neutral"]),
+        _preset("midnight-aurora", "Midnight Aurora", "dark",
+                _p("#070B1A", "#101634", "#F5F7FF", "#A5B4FC", "#7C3AED", "#22D3EE", "#121A3A", "#2A3366", "rgba(7, 11, 26, 0.85)"),
+                "Deep navy with drifting violet and cyan light.", ["animated", "premium"],
+                backdrop={"style": "aurora", "animated": True, "intensity": 0.6},
+                node={"fill": "glass"}, edge={"flow": True}),
+        _preset("ocean", "Ocean", "dark",
+                _p("#04172B", "#06243F", "#E6F6FF", "#7DD3FC", "#0EA5E9", "#2DD4BF", "#0A2540", "#164E73", "rgba(4, 23, 43, 0.85)"),
+                "Deep blue with rolling waves.", ["animated", "calm"],
+                backdrop={"style": "waves", "animated": True, "intensity": 0.55}, node={"shape": "pill"}),
+        _preset("sunset", "Sunset", "dark",
+                _p("#1A0B14", "#2A0F1F", "#FFF1F2", "#FDA4AF", "#F97316", "#F43F5E", "#2A1220", "#4C1D35", "rgba(26, 11, 20, 0.85)"),
+                "Warm orange and rose gradient.", ["animated", "warm"],
+                backdrop={"style": "gradient", "animated": True, "intensity": 0.6}, node={"shape": "pill"}, packet={"shape": "diamond"}),
+        _preset("forest", "Forest", "dark",
+                _p("#0B1A12", "#10261A", "#ECFDF5", "#86EFAC", "#22C55E", "#EAB308", "#11261A", "#1F4A30", "rgba(11, 26, 18, 0.85)"),
+                "Green and gold mesh.", ["nature"], backdrop={"style": "mesh", "intensity": 0.5}),
+        _preset("neon-cyber", "Neon Cyber", "dark",
+                _p("#09001A", "#140033", "#F8F5FF", "#C4B5FD", "#FF2E97", "#00F0FF", "#12002B", "#3D1A6E", "rgba(9, 0, 26, 0.88)"),
+                "Magenta and cyan on a moving grid.", ["animated", "bold"],
+                backdrop={"style": "grid", "animated": True, "intensity": 0.6, "vignette": True},
+                node={"fill": "outline", "border_width": 2}, edge={"dash": "dashed", "flow": True, "arrow": True},
+                packet={"shape": "diamond"}),
+        _preset("blueprint", "Blueprint", "dark",
+                _p("#0A2540", "#0D2E50", "#E6F1FF", "#9CC3E6", "#4FC3F7", "#FFFFFF", "#0D2E50", "#2F5A85", "rgba(10, 37, 64, 0.88)"),
+                "Engineering drawing: grid paper, square boxes, elbow arrows.", ["technical"],
+                backdrop={"style": "blueprint", "intensity": 0.6},
+                node={"shape": "sharp", "fill": "outline", "border_width": 2},
+                edge={"curve": "elbow", "arrow": True, "width": 2}, packet={"shape": "square"}),
+        _preset("paper", "Paper", "light",
+                _p("#FAF7F0", "#F1EBDD", "#2B2B2B", "#6B6255", "#B45309", "#1D4ED8", "#FFFDF8", "#DDD3C0", "rgba(250, 247, 240, 0.92)"),
+                "Warm paper with grain, serif type, straight arrows.", ["editorial", "light"],
+                font_family="serif", backdrop={"style": "noise", "intensity": 0.35},
+                node={"shape": "sharp"}, edge={"curve": "straight", "arrow": True, "width": 2}),
+        _preset("nord", "Nord", "dark",
+                _p("#2E3440", "#3B4252", "#ECEFF4", "#D8DEE9", "#88C0D0", "#A3BE8C", "#3B4252", "#4C566A", "rgba(46, 52, 64, 0.88)"),
+                "Arctic, muted blues.", ["developer", "calm"], backdrop={"style": "dots", "intensity": 0.35}),
+        _preset("dracula", "Dracula", "dark",
+                _p("#282A36", "#343746", "#F8F8F2", "#BFBFD9", "#BD93F9", "#FF79C6", "#343746", "#44475A", "rgba(40, 42, 54, 0.88)"),
+                "Purple and pink editor classic.", ["developer"], backdrop={"style": "radial", "intensity": 0.45}),
+        _preset("solarized-dark", "Solarized Dark", "dark",
+                _p("#002B36", "#073642", "#EEE8D5", "#93A1A1", "#268BD2", "#2AA198", "#073642", "#0E4B59", "rgba(0, 43, 54, 0.88)"),
+                "Solarized dark.", ["developer"]),
+        _preset("solarized-light", "Solarized Light", "light",
+                _p("#FDF6E3", "#EEE8D5", "#073642", "#586E75", "#268BD2", "#CB4B16", "#EEE8D5", "#D9D2BA", "rgba(253, 246, 227, 0.92)"),
+                "Solarized light.", ["developer", "light"]),
+        _preset("github-dark", "GitHub Dark", "dark",
+                _p("#0D1117", "#161B22", "#E6EDF3", "#8B949E", "#2F81F7", "#3FB950", "#161B22", "#30363D", "rgba(13, 17, 23, 0.88)"),
+                "Familiar code-host dark.", ["developer"]),
+        _preset("github-light", "GitHub Light", "light",
+                _p("#FFFFFF", "#F6F8FA", "#1F2328", "#656D76", "#0969DA", "#1A7F37", "#F6F8FA", "#D0D7DE", "rgba(255, 255, 255, 0.92)"),
+                "Familiar code-host light.", ["developer", "light"]),
+        _preset("corporate", "Corporate", "light",
+                _p("#F4F6FA", "#E6ECF5", "#0B1F3A", "#4A5B78", "#1F4E9D", "#00A3E0", "#FFFFFF", "#D5DCE8", "rgba(244, 246, 250, 0.92)"),
+                "Boardroom-safe navy and sky, left-aligned titles, elbow arrows.", ["business", "light"],
+                title_layout="left", backdrop={"style": "gradient", "intensity": 0.3},
+                node={"shape": "sharp"}, edge={"curve": "elbow", "arrow": True}),
+        _preset("glass", "Glass", "dark",
+                _p("#0F172A", "#1E1B4B", "#F8FAFC", "#CBD5E1", "#38BDF8", "#F472B6", "#1E293B", "#334155", "rgba(15, 23, 42, 0.8)"),
+                "Frosted cards over soft moving colour.", ["animated", "premium"],
+                backdrop={"style": "mesh", "animated": True, "intensity": 0.65}, node={"fill": "glass", "shape": "pill"},
+                packet={"shape": "ring"}),
+        _preset("mono-light", "Mono Light", "light",
+                _p("#FFFFFF", "#F4F4F5", "#111111", "#666666", "#111111", "#555555", "#F5F5F5", "#DDDDDD", "rgba(255, 255, 255, 0.92)"),
+                "Black ink on white.", ["neutral", "light"],
+                node={"fill": "outline", "shape": "sharp"}, edge={"curve": "straight", "arrow": True, "width": 2}),
+        _preset("high-contrast", "High Contrast", "dark",
+                _p("#000000", "#0A0A0A", "#FFFFFF", "#E5E5E5", "#FFD400", "#00E5FF", "#111111", "#FFFFFF", "rgba(0, 0, 0, 0.9)"),
+                "Maximum legibility for accessibility.", ["accessible"],
+                node={"border_width": 3}, edge={"width": 4, "arrow": True}),
+        _preset("pastel", "Pastel", "light",
+                _p("#FDF8FF", "#F3E8FF", "#3B3355", "#7A6F99", "#A78BFA", "#F472B6", "#FFFFFF", "#E9DFF7", "rgba(253, 248, 255, 0.92)"),
+                "Soft lilac and pink with floating bokeh.", ["animated", "playful", "light"],
+                font_family="rounded", backdrop={"style": "bokeh", "animated": True, "intensity": 0.45},
+                node={"shape": "pill"}, packet={"shape": "ring"}),
+        _preset("royal", "Royal", "dark",
+                _p("#120A2A", "#1E1442", "#F5F3FF", "#C4B5FD", "#8B5CF6", "#FBBF24", "#1E1442", "#3B2A6B", "rgba(18, 10, 42, 0.86)"),
+                "Violet and gold spotlight, split title cards.", ["premium"],
+                title_layout="split", heading_font="serif", backdrop={"style": "radial", "animated": True, "intensity": 0.55},
+                node={"fill": "gradient"}),
+        _preset("ember", "Ember", "dark",
+                _p("#140A05", "#22130A", "#FFF7ED", "#FDBA74", "#EA580C", "#FACC15", "#22130A", "#4A2A12", "rgba(20, 10, 5, 0.86)"),
+                "Glowing sparks rising.", ["animated", "warm"],
+                backdrop={"style": "particles", "animated": True, "intensity": 0.6}, node={"fill": "tinted"}),
+        _preset("matrix", "Matrix", "dark",
+                _p("#000800", "#021204", "#B7FFB7", "#4ADE80", "#22C55E", "#86EFAC", "#031A06", "#0F3D17", "rgba(0, 8, 0, 0.9)"),
+                "Phosphor green with scan stripes.", ["developer", "animated"],
+                font_family="mono", backdrop={"style": "stripes", "animated": True, "intensity": 0.4},
+                node={"shape": "sharp", "fill": "outline"}, edge={"dash": "dotted", "flow": True}, packet={"shape": "square"}),
+    )
+}
+
+MOODS: dict[str, dict[str, Any]] = {
+    "corporate": {"hue": 215, "sat": 0.62, "harmony": "analogous", "backdrop": {"style": "gradient", "intensity": 0.3},
+                  "node": {"shape": "sharp"}, "edge": {"curve": "elbow", "arrow": True}, "title_layout": "left"},
+    "tech": {"hue": 245, "sat": 0.78, "harmony": "complementary", "backdrop": {"style": "grid", "animated": True, "intensity": 0.5},
+             "node": {"fill": "glass"}, "edge": {"flow": True}},
+    "futuristic": {"hue": 285, "sat": 0.85, "harmony": "split", "backdrop": {"style": "aurora", "animated": True, "intensity": 0.65},
+                   "node": {"fill": "outline", "border_width": 2}, "edge": {"dash": "dashed", "flow": True}, "packet": {"shape": "diamond"}},
+    "calm": {"hue": 190, "sat": 0.45, "harmony": "analogous", "backdrop": {"style": "waves", "animated": True, "intensity": 0.45},
+             "node": {"shape": "pill"}},
+    "energetic": {"hue": 14, "sat": 0.9, "harmony": "analogous", "backdrop": {"style": "gradient", "animated": True, "intensity": 0.6},
+                  "packet": {"shape": "diamond"}},
+    "playful": {"hue": 300, "sat": 0.75, "harmony": "triadic", "backdrop": {"style": "bokeh", "animated": True, "intensity": 0.5},
+                "node": {"shape": "pill"}, "packet": {"shape": "ring"}, "font": "rounded"},
+    "elegant": {"hue": 42, "sat": 0.5, "harmony": "complementary", "backdrop": {"style": "radial", "intensity": 0.4},
+                "node": {"shape": "sharp"}, "edge": {"curve": "straight", "arrow": True, "width": 2}, "heading_font": "serif",
+                "title_layout": "split"},
+    "nature": {"hue": 135, "sat": 0.55, "harmony": "analogous", "backdrop": {"style": "mesh", "intensity": 0.5}},
+    "warm": {"hue": 24, "sat": 0.8, "harmony": "analogous", "backdrop": {"style": "particles", "animated": True, "intensity": 0.5}},
+    "cool": {"hue": 205, "sat": 0.7, "harmony": "analogous", "backdrop": {"style": "dots", "intensity": 0.4}},
+    "minimal": {"hue": 220, "sat": 0.08, "harmony": "mono", "backdrop": {"style": "solid"},
+                "node": {"fill": "outline"}, "edge": {"curve": "straight", "arrow": True, "width": 2}},
+    "luxury": {"hue": 45, "sat": 0.72, "harmony": "split", "backdrop": {"style": "radial", "animated": True, "intensity": 0.5},
+               "node": {"fill": "gradient"}, "heading_font": "serif", "title_layout": "split"},
+    "technical": {"hue": 205, "sat": 0.7, "harmony": "complementary", "backdrop": {"style": "blueprint", "intensity": 0.55},
+                  "node": {"shape": "sharp", "fill": "outline"}, "edge": {"curve": "elbow", "arrow": True}},
+}
+
+_GEN = re.compile(
+    r"^gen-([0-9a-f]{6})(?:-(dark|light))?(?:-(" + "|".join(HARMONIES) + r"))?(?:-(" + "|".join(BACKDROP_STYLES) + r"))?$"
+)
+_MOOD = re.compile(r"^mood-(" + "|".join(MOODS) + r")(?:-(dark|light))?$")
+
+
+# ------------------------------------------------------------------ colour helpers
+
+
+def _rgb(color: str) -> tuple[float, float, float]:
+    value = color.strip()
+    if value.startswith("rgb"):
+        parts = re.findall(r"[\d.]+", value)[:3]
+        return tuple(int(float(part)) / 255 for part in parts)  # type: ignore[return-value]
+    hexa = value.lstrip("#")
+    if len(hexa) in (3, 4):
+        hexa = "".join(char * 2 for char in hexa[:3])
+    return tuple(int(hexa[index : index + 2], 16) / 255 for index in (0, 2, 4))  # type: ignore[return-value]
+
+
+def _hex(rgb: tuple[float, float, float]) -> str:
+    return "#" + "".join(f"{max(0, min(255, round(channel * 255))):02X}" for channel in rgb)
+
+
+def _hls(hue: float, light: float, sat: float) -> str:
+    return _hex(colorsys.hls_to_rgb((hue % 360) / 360, max(0.0, min(1.0, light)), max(0.0, min(1.0, sat))))
+
+
+def _luminance(color: str) -> float:
+    def channel(value: float) -> float:
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    r, g, b = _rgb(color)
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast(first: str, second: str) -> float:
+    """WCAG contrast ratio between two colours."""
+    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def _readable(hue: float, light: float, sat: float, against: str, minimum: float, dark: bool) -> str:
+    """Move lightness away from the background until the colour reaches the contrast minimum."""
+    step = 0.03 if dark else -0.03
+    color = _hls(hue, light, sat)
+    for _ in range(30):
+        if contrast(color, against) >= minimum:
+            return color
+        light = max(0.0, min(1.0, light + step))
+        color = _hls(hue, light, sat)
+    return color
+
+
+def _rgba(color: str, alpha: float) -> str:
+    r, g, b = (round(channel * 255) for channel in _rgb(color))
+    return f"rgba({r}, {g}, {b}, {alpha})"
+
+
+# ------------------------------------------------------------------ generation
+
+
+def generate_theme(
+    name: str,
+    base_color: str | None = None,
+    mode: str = "dark",
+    harmony: str | None = None,
+    backdrop_style: str | None = None,
+    mood: str | None = None,
+) -> ThemeSpec:
+    """Build a complete, readable theme from one colour and/or a mood."""
+    preset = MOODS.get(mood or "", {})
+    if base_color:
+        h, light, s = colorsys.rgb_to_hls(*_rgb(base_color))
+        hue, sat = h * 360, max(s, 0.35 if mood != "minimal" else s)
+    else:
+        hue, sat = float(preset.get("hue", 230)), float(preset.get("sat", 0.7))
+    harmony = harmony or preset.get("harmony", "analogous")
+    second = hue + _HARMONY_SHIFT[harmony]
+    dark = mode != "light"
+    if dark:
+        bg = _hls(hue, 0.07, min(sat, 0.55))
+        palette = _p(
+            bg,
+            _hls(hue + 18, 0.12, min(sat, 0.6) * 0.8),
+            _readable(hue, 0.96, 0.25, bg, 12, True),
+            _readable(hue, 0.70, 0.18, bg, 5, True),
+            base_color.upper() if base_color and contrast(base_color, bg) >= 3 else _readable(hue, 0.60, sat, bg, 3.2, True),
+            _readable(second, 0.62, max(sat, 0.6), bg, 4, True),
+            _hls(hue, 0.12, min(sat, 0.5) * 0.7),
+            _hls(hue, 0.25, min(sat, 0.5) * 0.6),
+            _rgba(bg, 0.86),
+        )
+    else:
+        bg = _hls(hue, 0.975, min(sat, 0.6) * 0.5)
+        palette = _p(
+            bg,
+            _hls(hue + 18, 0.93, min(sat, 0.6) * 0.6),
+            _readable(hue, 0.13, 0.35, bg, 12, False),
+            _readable(hue, 0.38, 0.18, bg, 5, False),
+            base_color.upper() if base_color and contrast(base_color, bg) >= 3 else _readable(hue, 0.45, sat, bg, 3.2, False),
+            _readable(second, 0.42, max(sat, 0.6), bg, 3.2, False),
+            "#FFFFFF",
+            _hls(hue, 0.86, min(sat, 0.5) * 0.5),
+            "rgba(255, 255, 255, 0.92)",
+        )
+    backdrop = dict(preset.get("backdrop", {"style": "radial", "intensity": 0.45}))
+    if backdrop_style:
+        backdrop = {**backdrop, "style": backdrop_style}
+    label = f"{(mood or 'Custom').title()} {_hex(_rgb(palette['primary']))} {'Dark' if dark else 'Light'}"
+    return ThemeSpec(
+        name=name,
+        label=label[:60],
+        description=f"Generated ({harmony} harmony{', ' + mood + ' mood' if mood else ''}).",
+        mode="dark" if dark else "light",
+        palette=Palette(**palette),
+        font_family=preset.get("font"),
+        heading_font=preset.get("heading_font"),
+        title_layout=preset.get("title_layout", "center"),
+        backdrop=Backdrop.model_validate(backdrop),
+        node=NodeStyle.model_validate(preset.get("node", {})),
+        edge=EdgeStyle.model_validate(preset.get("edge", {})),
+        packet=PacketStyle.model_validate(preset.get("packet", {})),
+        tags=["generated"] + ([mood] if mood else []),
+    )
+
+
+def _generated(name: str) -> ThemeSpec | None:
+    match = _GEN.match(name)
+    if match:
+        color, mode, harmony, backdrop = match.groups()
+        return generate_theme(name, "#" + color, mode or "dark", harmony, backdrop)
+    match = _MOOD.match(name)
+    if match:
+        mood, mode = match.groups()
+        return generate_theme(name, None, mode or "dark", None, None, mood)
+    return None
+
+
+# ------------------------------------------------------------------ custom library
+
+
+def themes_dir() -> Path:
+    from demo_studio_mcp.project_store import data_root
+
+    folder = data_root() / "themes"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _library_dirs() -> list[Path]:
+    extra = [Path(part).expanduser() for part in os.environ.get("DEMO_STUDIO_THEMES_DIR", "").split(os.pathsep) if part.strip()]
+    return [themes_dir()] + [folder for folder in extra if folder.is_dir()]
+
+
+_CUSTOM_CACHE: dict[str, tuple[int, ThemeSpec]] = {}
+
+
+def _load_custom(path: Path) -> ThemeSpec | None:
+    try:
+        stamp = path.stat().st_mtime_ns
+        cached = _CUSTOM_CACHE.get(str(path))
+        if cached and cached[0] == stamp:
+            return cached[1]
+        spec = ThemeSpec.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+    _CUSTOM_CACHE[str(path)] = (stamp, spec)
+    return spec
+
+
+def custom_themes() -> dict[str, ThemeSpec]:
+    found: dict[str, ThemeSpec] = {}
+    for folder in reversed(_library_dirs()):
+        for path in sorted(folder.glob("*.json")):
+            spec = _load_custom(path)
+            if spec is not None and spec.name == path.stem:
+                found[spec.name] = spec
+    return found
+
+
+def custom_theme_path(name: str) -> Path:
+    return themes_dir() / f"{name}.json"
+
+
+def check_new_name(name: str) -> None:
+    if not re.match(THEME_NAME_PATTERN, name or ""):
+        raise ValueError("theme name must be lowercase letters, digits, and hyphens (for example acme-dark)")
+    if name in BUILTIN:
+        raise ValueError(f"{name} is a built-in theme; pick another name or pass extends=\"{name}\"")
+    if _GEN.match(name) or _MOOD.match(name) or name.startswith(("gen-", "mood-")):
+        raise ValueError("names starting with gen- or mood- are reserved for generated themes")
+
+
+def save_theme(spec: ThemeSpec, overwrite: bool = False) -> Path:
+    check_new_name(spec.name)
+    path = custom_theme_path(spec.name)
+    if path.exists() and not overwrite:
+        raise ValueError(f"theme {spec.name} already exists; pass overwrite=true to replace it")
+    path.write_text(json.dumps(spec.model_dump(mode="json", exclude_none=True), indent=2), encoding="utf-8")
+    _CUSTOM_CACHE.pop(str(path), None)
+    return path
+
+
+# ------------------------------------------------------------------ resolution
+
+
+def resolve_theme(name: str) -> ThemeSpec:
+    custom = custom_themes()
+    if name in custom:
+        return custom[name]
+    if name in BUILTIN:
+        return BUILTIN[name]
+    generated = _generated(name or "")
+    if generated is not None:
+        return generated
+    choices = list(custom) + list(BUILTIN)
+    close = difflib.get_close_matches(name or "", choices, n=3)
+    hint = f" Did you mean {', '.join(close)}?" if close else ""
+    raise ValueError(
+        f"unknown theme {name!r}.{hint} Use demo_list_themes, a generated name such as gen-e6007e-dark, "
+        f"mood-tech-dark, or create one with demo_create_theme."
+    )
+
+
+def theme_exists(name: str) -> bool:
+    try:
+        resolve_theme(name)
+    except ValueError:
+        return False
+    return True
+
+
+def deep_merge(base: dict, patch: dict) -> dict:
+    merged = dict(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def expand_font(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return FONT_STACKS.get(value.strip().lower(), value)
+
+
+def css_variables(spec: ThemeSpec, brand: Brand | None = None) -> dict[str, str]:
+    palette = spec.palette.model_dump()
+    if brand is not None:
+        for key, target in (("primary", "primary"), ("accent", "accent"), ("text", "text"), ("background", "bg")):
+            value = getattr(brand, key)
+            if value:
+                palette[target] = value
+    dark = spec.mode == "dark"
+    primary = palette["primary"]
+    on_primary = "#FFFFFF" if contrast("#FFFFFF", primary) >= contrast("#0B1020", primary) else "#0B1020"
+    return {
+        "--bg": palette["bg"],
+        "--bg2": palette["bg2"],
+        "--text": palette["text"],
+        "--muted": palette["muted"],
+        "--primary": palette["primary"],
+        "--accent": palette["accent"],
+        "--card": palette["card"],
+        "--line": palette["line"],
+        "--caption-bg": palette["caption_bg"],
+        "--on-primary": on_primary,
+        "--radius": f"{spec.corner_radius:g}px",
+        "--glass-stroke": "rgba(255, 255, 255, 0.18)" if dark else "rgba(15, 23, 42, 0.14)",
+        "--shadow": "rgba(0, 0, 0, 0.45)" if dark else "rgba(15, 23, 42, 0.16)",
+    }
+
+
+@dataclass
+class SceneTheme:
+    spec: ThemeSpec
+    css: dict[str, str]
+    font: str
+    heading_font: str
+    backdrop: dict[str, Any]
+    flow_style: dict[str, Any]
+    title_layout: str
+
+    def fingerprint(self) -> dict[str, Any]:
+        return {
+            "css": self.css,
+            "font": self.font,
+            "heading_font": self.heading_font,
+            "backdrop": self.backdrop,
+            "flow_style": self.flow_style,
+            "title_layout": self.title_layout,
+        }
+
+
+def scene_theme(project, scene=None) -> SceneTheme:
+    """Resolve the look of one scene.
+
+    A scene's theme_override uses that theme exactly as designed. Without it the project theme is
+    used with the project's brand colours, backdrop, and flow_style overrides. Scene backdrop and
+    flow_spec.style overrides are merged on top in both cases.
+    """
+    settings = project.settings
+    override = getattr(scene, "theme_override", None) if scene is not None else None
+    spec = resolve_theme(override or settings.theme)
+    css = css_variables(spec, None if override else settings.brand)
+    font = expand_font(settings.font_family) or expand_font(spec.font_family) or DEFAULT_FONT
+    heading = expand_font(spec.heading_font) or font
+    backdrop = spec.backdrop.model_dump()
+    flow_style = {"node": spec.node.model_dump(), "edge": spec.edge.model_dump(), "packet": spec.packet.model_dump()}
+    if not override:
+        backdrop = deep_merge(backdrop, settings.backdrop or {})
+        flow_style = deep_merge(flow_style, settings.flow_style or {})
+    scene_backdrop = getattr(scene, "backdrop", None) if scene is not None else None
+    backdrop = Backdrop.model_validate(deep_merge(backdrop, scene_backdrop or {})).model_dump()
+    override_style = getattr(getattr(scene, "flow_spec", None), "style", None) if scene is not None else None
+    if override_style:
+        flow_style = deep_merge(flow_style, override_style)
+    layout = getattr(scene, "layout", None) if getattr(scene, "type", "") == "title" else None
+    return SceneTheme(
+        spec=spec,
+        css=css,
+        font=font,
+        heading_font=heading,
+        backdrop=backdrop,
+        flow_style=flow_style,
+        title_layout=layout or spec.title_layout,
+    )
+
+
+def backdrop_payload(theme: SceneTheme, width: int, height: int) -> dict[str, Any]:
+    """Backdrop settings for the templates, with default colours filled in from the palette."""
+    payload = dict(theme.backdrop)
+    if not payload.get("colors"):
+        payload["colors"] = [theme.css["--primary"], theme.css["--accent"], theme.css["--bg2"]]
+    payload["colors"] = (payload["colors"] * 3)[:3]
+    payload["bg"] = theme.css["--bg"]
+    payload["mode"] = theme.spec.mode
+    payload["width"] = width
+    payload["height"] = height
+    return payload
+
+
+def is_animated(payload: dict[str, Any]) -> bool:
+    return bool(payload.get("animated")) and payload.get("style") not in ("solid", "noise")
+
+
+def catalog() -> list[dict[str, Any]]:
+    rows = []
+    for source, specs in (("custom", custom_themes()), ("built-in", BUILTIN)):
+        for spec in specs.values():
+            rows.append(
+                {
+                    "name": spec.name,
+                    "label": spec.label,
+                    "source": source,
+                    "mode": spec.mode,
+                    "backdrop": spec.backdrop.style + (" (animated)" if spec.backdrop.animated else ""),
+                    "primary": spec.palette.primary,
+                    "accent": spec.palette.accent,
+                    "tags": spec.tags,
+                    "description": spec.description,
+                }
+            )
+    return rows
+
+
+GENERATOR_HELP = (
+    "Generated themes need no setup. gen-<rrggbb>[-dark|-light][-"
+    + "|".join(HARMONIES)
+    + "][-<backdrop>] builds a readable palette from any colour, e.g. gen-e6007e-dark-triadic-aurora. "
+    + "mood-<mood>[-dark|-light] picks colours and styles from a mood: "
+    + ", ".join(MOODS)
+    + ". Backdrops: "
+    + ", ".join(BACKDROP_STYLES)
+    + "."
+)

@@ -1,0 +1,278 @@
+{% if backdrop_json and not background_layer and not transparent %}
+<style>
+  #bd { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
+</style>
+<canvas id="bd"></canvas>
+<script>
+(function () {
+  const B = {{ backdrop_json }};
+  const W = B.width, H = B.height, S = H / 1080;
+  const canvas = document.getElementById("bd");
+  canvas.width = W;
+  canvas.height = H;
+  const g = canvas.getContext("2d");
+  const dark = B.mode === "dark";
+  const I = B.intensity;
+  const animated = !!B.animated && B.style !== "solid" && B.style !== "noise";
+  window.__backdropAnimated = animated;
+
+  function parse(color) {
+    const value = String(color).trim();
+    if (value.startsWith("rgb")) {
+      const parts = value.match(/[\d.]+/g).map(Number);
+      return [parts[0], parts[1], parts[2]];
+    }
+    let hex = value.replace("#", "");
+    if (hex.length <= 4) hex = hex.slice(0, 3).split("").map((c) => c + c).join("");
+    return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+  }
+  const RGB = B.colors.map(parse);
+  function rgba(index, alpha) {
+    const c = RGB[index % RGB.length];
+    return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + Math.max(0, Math.min(1, alpha)).toFixed(3) + ")";
+  }
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      let r = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rand = rng(1337);
+  const PARTICLES = Array.from({length: 80}, () => ({x: rand(), y: rand(), r: 0.6 + rand() * 2.2, v: 0.25 + rand() * 0.75, c: Math.floor(rand() * 3), p: rand() * 6.28}));
+  const BOKEH = Array.from({length: 16}, () => ({x: rand(), y: rand(), r: 0.05 + rand() * 0.11, c: Math.floor(rand() * 3), p: rand() * 6.28, s: 0.3 + rand() * 0.7}));
+  let grainPattern = null;
+  function grain() {
+    if (grainPattern) return grainPattern;
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 192;
+    const tg = tile.getContext("2d");
+    const img = tg.createImageData(192, 192);
+    const noise = rng(42);
+    for (let index = 0; index < img.data.length; index += 4) {
+      const v = Math.floor(noise() * 255);
+      img.data[index] = img.data[index + 1] = img.data[index + 2] = v;
+      img.data[index + 3] = 255;
+    }
+    tg.putImageData(img, 0, 0);
+    grainPattern = g.createPattern(tile, "repeat");
+    return grainPattern;
+  }
+  function glow(x, y, radius, index, alpha) {
+    const grad = g.createRadialGradient(x, y, 0, x, y, radius);
+    grad.addColorStop(0, rgba(index, alpha));
+    grad.addColorStop(1, rgba(index, 0));
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+  }
+  const SF = 4;
+  const SOFT = document.createElement("canvas");
+  SOFT.width = Math.ceil(W / SF);
+  SOFT.height = Math.ceil(H / SF);
+  const sg = SOFT.getContext("2d");
+  function soft(blur, blend, paint) {
+    sg.setTransform(1, 0, 0, 1, 0, 0);
+    sg.clearRect(0, 0, SOFT.width, SOFT.height);
+    sg.filter = "blur(" + (blur * S / SF).toFixed(2) + "px)";
+    sg.setTransform(1 / SF, 0, 0, 1 / SF, 0, 0);
+    paint(sg);
+    sg.filter = "none";
+    g.save();
+    g.globalCompositeOperation = blend;
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(SOFT, 0, 0, W, H);
+    g.restore();
+  }
+  function lines(step, offsetX, offsetY, color, width) {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.beginPath();
+    for (let x = ((offsetX % step) + step) % step; x <= W; x += step) { g.moveTo(x, 0); g.lineTo(x, H); }
+    for (let y = ((offsetY % step) + step) % step; y <= H; y += step) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+  }
+
+  const STYLES = {
+    solid() {},
+    gradient(t) {
+      const angle = (B.angle + (animated ? t * 8 * B.speed : 0)) * Math.PI / 180;
+      const dx = Math.cos(angle) * W / 2, dy = Math.sin(angle) * H / 2;
+      const grad = g.createLinearGradient(W / 2 - dx, H / 2 - dy, W / 2 + dx, H / 2 + dy);
+      const shift = animated ? 0.1 * Math.sin(t * 0.6 * B.speed) : 0;
+      grad.addColorStop(0, rgba(0, 0.18 + 0.5 * I));
+      grad.addColorStop(Math.max(0.05, Math.min(0.95, 0.5 + shift)), rgba(2, 0.05));
+      grad.addColorStop(1, rgba(1, 0.18 + 0.5 * I));
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, H);
+    },
+    radial(t) {
+      const drift = animated ? t * 0.35 * B.speed : 0;
+      glow(W * (0.5 + 0.12 * Math.sin(drift)), H * (0.05 + 0.06 * Math.cos(drift)), H * 0.95, 0, 0.12 + 0.45 * I);
+      glow(W * (0.92 - 0.06 * Math.cos(drift * 0.8)), H * 1.0, H * 0.8, 1, 0.08 + 0.3 * I);
+    },
+    mesh(t) {
+      const k = animated ? t * 0.3 * B.speed : 0;
+      const spots = [[0.15, 0.2, 0], [0.85, 0.25, 1], [0.7, 0.9, 2], [0.2, 0.85, 1]];
+      spots.forEach((spot, index) => {
+        const x = W * (spot[0] + 0.08 * Math.sin(k + index * 1.7));
+        const y = H * (spot[1] + 0.08 * Math.cos(k * 0.9 + index * 2.3));
+        glow(x, y, H * 0.75, spot[2], 0.1 + 0.4 * I);
+      });
+    },
+    aurora(t) {
+      const k = animated ? t * 0.5 * B.speed : 0;
+      soft(70, dark ? "lighter" : "source-over", (ctx) => {
+        for (let band = 0; band < 3; band += 1) {
+          const base = H * (0.18 + band * 0.13);
+          const thick = H * (0.12 + 0.04 * band);
+          const wave = (u) => base + H * 0.08 * Math.sin(u * 4.6 + k + band * 1.7) + H * 0.035 * Math.sin(u * 9.0 - k * 1.3 + band);
+          ctx.fillStyle = rgba(band, (dark ? 0.22 : 0.18) + 0.35 * I);
+          ctx.beginPath();
+          for (let x = -160 * S; x <= W + 160 * S; x += 24 * S) ctx.lineTo(x, wave(x / W));
+          for (let x = W + 160 * S; x >= -160 * S; x -= 24 * S) {
+            const u = x / W;
+            ctx.lineTo(x, wave(u) + thick * (0.55 + 0.45 * Math.sin(u * 3.1 + k * 0.8 + band * 2.1)));
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      });
+    },
+    grid(t) {
+      const step = H / 16;
+      const off = animated ? t * 22 * S * B.speed : 0;
+      glow(W / 2, H * 0.55, H * 0.9, 0, 0.08 + 0.25 * I);
+      lines(step, off * 0.6, off, rgba(0, 0.05 + 0.2 * I), 1.2 * S);
+      const fade = g.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, W * 0.7);
+      fade.addColorStop(0, "rgba(0,0,0,0)");
+      fade.addColorStop(1, B.bg);
+      g.fillStyle = fade;
+      g.fillRect(0, 0, W, H);
+    },
+    dots(t) {
+      const step = H / 24;
+      const k = animated ? t * 1.4 * B.speed : 0;
+      for (let y = step / 2; y < H; y += step) {
+        for (let x = step / 2; x < W; x += step) {
+          const wave = animated ? 0.5 + 0.5 * Math.sin(x / W * 6 + y / H * 4 - k) : 0.6;
+          g.fillStyle = rgba(0, (0.08 + 0.3 * I) * (0.4 + 0.6 * wave));
+          g.beginPath();
+          g.arc(x, y, (1.2 + 1.0 * wave) * S, 0, 6.2832);
+          g.fill();
+        }
+      }
+    },
+    blueprint(t) {
+      const off = animated ? t * 10 * S * B.speed : 0;
+      lines(H / 54, off, off, rgba(0, 0.04 + 0.08 * I), 1 * S);
+      lines(H / 9, off, off, rgba(0, 0.1 + 0.2 * I), 1.4 * S);
+    },
+    waves(t) {
+      const k = animated ? t * 0.8 * B.speed : 0;
+      soft(10, "source-over", (ctx) => {
+        for (let layer = 0; layer < 4; layer += 1) {
+          const base = H * (0.64 + layer * 0.09);
+          const grad = ctx.createLinearGradient(0, base - H * 0.05, 0, H);
+          grad.addColorStop(0, rgba(layer % 3, (0.08 + 0.2 * I) * (1 - layer * 0.15)));
+          grad.addColorStop(1, rgba(layer % 3, (0.02 + 0.06 * I)));
+          const bleed = 80 * S;
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(-bleed, H + bleed);
+          for (let x = -bleed; x <= W + bleed; x += 16 * S) {
+            const u = x / W;
+            ctx.lineTo(x, base + H * 0.03 * Math.sin(u * (5 + layer) + k * (1 + layer * 0.3) + layer * 2));
+          }
+          ctx.lineTo(W + bleed, H + bleed);
+          ctx.closePath();
+          ctx.fill();
+        }
+      });
+    },
+    particles(t) {
+      glow(W / 2, H * 1.1, H, 0, 0.06 + 0.2 * I);
+      PARTICLES.forEach((p) => {
+        const y = ((p.y - (animated ? t * 0.06 * p.v * B.speed : 0)) % 1 + 1) % 1;
+        const x = p.x + 0.01 * Math.sin(t * p.v * 1.5 + p.p);
+        const r = p.r * S * 2.2;
+        const twinkle = 0.55 + 0.45 * Math.sin(t * 2 * p.v + p.p);
+        const grad = g.createRadialGradient(x * W, y * H, 0, x * W, y * H, r * 4);
+        grad.addColorStop(0, rgba(p.c, (0.25 + 0.6 * I) * twinkle));
+        grad.addColorStop(1, rgba(p.c, 0));
+        g.fillStyle = grad;
+        g.fillRect(x * W - r * 4, y * H - r * 4, r * 8, r * 8);
+      });
+    },
+    bokeh(t) {
+      BOKEH.forEach((b) => {
+        const k = animated ? t * 0.25 * b.s * B.speed : 0;
+        const x = (b.x + 0.05 * Math.sin(k + b.p)) * W;
+        const y = (b.y + 0.05 * Math.cos(k * 1.3 + b.p)) * H;
+        const r = b.r * H;
+        const grad = g.createRadialGradient(x, y, r * 0.2, x, y, r);
+        grad.addColorStop(0, rgba(b.c, 0.06 + 0.22 * I));
+        grad.addColorStop(0.85, rgba(b.c, 0.04 + 0.12 * I));
+        grad.addColorStop(1, rgba(b.c, 0));
+        g.fillStyle = grad;
+        g.beginPath();
+        g.arc(x, y, r, 0, 6.2832);
+        g.fill();
+      });
+    },
+    noise() {
+      glow(W * 0.3, H * 0.2, H, 0, 0.04 + 0.12 * I);
+      g.globalAlpha = 0.04 + 0.1 * I;
+      g.fillStyle = grain();
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    },
+    stripes(t) {
+      const step = 26 * S;
+      const off = animated ? (t * 30 * S * B.speed) % step : 0;
+      const angle = B.angle * Math.PI / 180;
+      g.save();
+      g.translate(W / 2, H / 2);
+      g.rotate(angle);
+      g.fillStyle = rgba(0, 0.03 + 0.1 * I);
+      const span = Math.hypot(W, H);
+      for (let y = -span / 2 + off; y < span / 2; y += step) g.fillRect(-span / 2, y, span, step * 0.42);
+      g.restore();
+    }
+  };
+
+  function draw(t) {
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = 1;
+    g.fillStyle = B.bg;
+    g.fillRect(0, 0, W, H);
+    (STYLES[B.style] || STYLES.solid)(t);
+    if (B.vignette) {
+      const v = g.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, Math.hypot(W, H) / 2);
+      v.addColorStop(0, "rgba(0,0,0,0)");
+      v.addColorStop(1, dark ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.12)");
+      g.fillStyle = v;
+      g.fillRect(0, 0, W, H);
+    }
+    if (B.grain && B.style !== "noise") {
+      g.save();
+      g.globalAlpha = dark ? 0.06 : 0.05;
+      const jitter = animated ? Math.floor(t * 24) % 7 * 23 : 0;
+      g.translate(jitter, jitter);
+      g.fillStyle = grain();
+      g.fillRect(-jitter, -jitter, W, H);
+      g.restore();
+    }
+  }
+  let last = null;
+  window.__backdropAt = function (t) {
+    const stamp = animated ? t : 0;
+    if (stamp === last) return;
+    last = stamp;
+    draw(stamp);
+  };
+  window.__backdropAt(0);
+})();
+</script>
+{% endif %}

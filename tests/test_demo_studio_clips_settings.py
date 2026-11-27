@@ -29,7 +29,7 @@ from pydantic import ValidationError  # noqa: E402
 from demo_studio_mcp import render_tools, server  # noqa: E402
 from demo_studio_mcp.binaries import chromium_executable, probe_media, resolve_ffmpeg  # noqa: E402
 from demo_studio_mcp.ffmpeg_composer import build_clip_audio_mix, build_video_clip_filter, zoom_crop_box  # noqa: E402
-from demo_studio_mcp.models import RenderJob, VideoClipScene, ZoomRegion, display_badge  # noqa: E402
+from demo_studio_mcp.models import RenderJob, VideoClipScene, ZoomRegion, display_badge, theme_css  # noqa: E402
 
 
 def _json_block(text: str) -> dict:
@@ -178,15 +178,21 @@ class SettingsAndPatchTests(unittest.TestCase):
         self.assertTrue(server.demo_update_project_settings(project_id=self.project_id, font_family="x; } body {").startswith("❌"))
         self.assertTrue(server.demo_update_project_settings(project_id=self.project_id, fps=25).startswith("❌"))
         self.assertTrue(server.demo_update_project_settings(project_id=self.project_id).startswith("❌"))
-        self.assertEqual(server._store.load(self.project_id).settings.brand.primary, "#6366F1")
+        self.assertIsNone(server._store.load(self.project_id).settings.brand.primary)
 
     def test_theme_change_resets_brand_unless_colours_given(self):
+        server.demo_update_project_settings(project_id=self.project_id, primary_color="#E6007E")
         server.demo_update_project_settings(project_id=self.project_id, theme="saas-light")
-        self.assertEqual(server._store.load(self.project_id).settings.brand.background, "#F8FAFC")
+        project = server._store.load(self.project_id)
+        self.assertIsNone(project.settings.brand.primary)
+        self.assertEqual(theme_css("saas-light", project.settings.brand)["--bg"], "#F8FAFC")
         server.demo_update_project_settings(project_id=self.project_id, theme="terminal", primary_color="#123456")
-        brand = server._store.load(self.project_id).settings.brand
-        self.assertEqual(brand.primary, "#123456")
-        self.assertEqual(brand.background, "#0C0F0A")
+        project = server._store.load(self.project_id)
+        css = theme_css("terminal", project.settings.brand)
+        self.assertEqual(css["--primary"], "#123456")
+        self.assertEqual(css["--bg"], "#0C0F0A")
+        server.demo_update_project_settings(project_id=self.project_id, primary_color="theme")
+        self.assertIsNone(server._store.load(self.project_id).settings.brand.primary)
 
     def test_patch_flow_camera_mode(self):
         added = server.demo_add_flow_diagram_scene(project_id=self.project_id, title="Flow", flow_spec=json.dumps(FLOW))

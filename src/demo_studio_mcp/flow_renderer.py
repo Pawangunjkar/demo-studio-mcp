@@ -19,9 +19,10 @@ from markupsafe import Markup
 
 from demo_studio_mcp.binaries import ffmpeg_timeout, launch_browser, probe_media, resolve_ffmpeg
 from demo_studio_mcp.ffmpeg_composer import VIDEO_EXTS, require_ffmpeg, run_ffmpeg
-from demo_studio_mcp.flow_layout import layout_flow
-from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, display_badge, theme_css
+from demo_studio_mcp.flow_layout import layout_flow, radial_hub
+from demo_studio_mcp.models import FlowScene, Project, SummaryScene, TitleScene, display_badge
 from demo_studio_mcp.subtitles import sentence_start_times, step_time
+from demo_studio_mcp.themes import backdrop_payload, scene_theme
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATES = ROOT / "templates"
@@ -63,19 +64,34 @@ def _background_vars(project: Project, scene, folder: Path, transparent: bool) -
     return values
 
 
+def theme_vars(project: Project, scene) -> dict:
+    """Template variables for the scene's resolved theme."""
+    theme = scene_theme(project, scene)
+    width, height = project.settings.resolution
+    return {
+        "css": Markup(css_text(theme.css)),
+        "font": Markup(theme.font),
+        "heading_font": Markup(theme.heading_font),
+        "title_layout": theme.title_layout,
+        "corner_radius": theme.spec.corner_radius,
+        "backdrop_json": Markup(json.dumps(backdrop_payload(theme, width, height))),
+        "flow_style": theme.flow_style,
+    }
+
+
 def render_title_html(project: Project, scene: TitleScene, duration: float, folder: Path, transparent: bool = False) -> Path:
     settings = project.settings
-    css = _css(settings.theme, settings.brand)
+    looks = theme_vars(project, scene)
+    looks.pop("flow_style")
     html = ENV.get_template("title_card.html.j2").render(
-        css=Markup(css),
         width=settings.resolution[0],
         height=settings.resolution[1],
-        font=settings.font_family,
         title=scene.title,
         subtitle=scene.subtitle or "",
         badge=display_badge(scene.badge_text or scene.style, scene.badge_case),
         style=scene.style,
         duration=duration,
+        **looks,
         **_background_vars(project, scene, folder, transparent),
     )
     return _write_html(folder, html)
@@ -83,18 +99,19 @@ def render_title_html(project: Project, scene: TitleScene, duration: float, fold
 
 def render_summary_html(project: Project, scene: SummaryScene, duration: float, folder: Path, transparent: bool = False) -> Path:
     settings = project.settings
-    css = _css(settings.theme, settings.brand)
+    looks = theme_vars(project, scene)
+    looks.pop("flow_style")
+    looks.pop("title_layout")
     html = ENV.get_template("summary_slide.html.j2").render(
-        css=Markup(css),
         width=settings.resolution[0],
         height=settings.resolution[1],
-        font=settings.font_family,
         title=scene.title,
         subtitle=scene.subtitle or "",
         badge=display_badge(scene.badge_text or "SUMMARY", scene.badge_case),
         bullets=scene.bullets,
         layout=scene.layout,
         duration=duration,
+        **looks,
         **_background_vars(project, scene, folder, transparent),
     )
     return _write_html(folder, html)
@@ -124,7 +141,9 @@ def render_flow_html(
     transparent: bool = False,
 ) -> Path:
     settings = project.settings
-    theme = scene.theme_override or settings.theme
+    looks = theme_vars(project, scene)
+    flow_style = looks.pop("flow_style")
+    looks.pop("title_layout")
     laid = layout_flow(scene.flow_spec, settings.resolution[0], settings.resolution[1])
     times = sentence_start_times(scene.narration_script or "", scene.word_timings, duration)
     steps = []
@@ -147,6 +166,8 @@ def render_flow_html(
                 packets.append({"id": f"{edge_id}-{index}", "edge": edge_id, "start": round(start + index * 0.25, 3)})
     fixed = {node.id for node in scene.flow_spec.nodes if node.position is not None}
     groups = _group_labels(scene, laid)
+    order = {node.id: index for index, node in enumerate(scene.flow_spec.nodes)}
+    group_colors = {group.id: group.color for group in scene.flow_spec.groups if group.color}
     data = {
         "width": laid.width,
         "height": laid.height,
@@ -169,9 +190,14 @@ def render_flow_html(
                 "rank": box.rank,
                 "group": box.group,
                 "fixed": box.id in fixed,
+                "order": order[box.id],
+                "color": group_colors.get(box.group or ""),
             }
             for box in laid.nodes
         ],
+        "style": flow_style,
+        "radius": looks["corner_radius"],
+        "hub": radial_hub(scene.flow_spec, set(laid.ignored_edge_ids)) if laid.direction == "radial" else None,
         "edges": [
             {"id": edge.id, "from": edge.source, "to": edge.target, "label": edge.label or ""}
             for edge in laid.edges
@@ -183,10 +209,8 @@ def render_flow_html(
         "fit": {"tx": 0, "ty": 0, "zoom": 1},
     }
     html = ENV.get_template("flow_diagram.html.j2").render(
-        css=Markup(_css(theme, settings.brand)),
         width=laid.width,
         height=laid.height,
-        font=settings.font_family,
         nodes=laid.nodes,
         edges=[edge for edge in laid.edges if not edge.ignored],
         packets=packets,
@@ -194,6 +218,7 @@ def render_flow_html(
         duration=duration,
         show_step_captions=show_step_captions,
         data_json=Markup(json.dumps(data)),
+        **looks,
         **_background_vars(project, scene, folder, transparent),
     )
     return _write_html(folder, html)
@@ -382,8 +407,7 @@ def _write_html(folder: Path, html: str) -> Path:
     return target
 
 
-def _css(theme: str, brand) -> str:
-    values = theme_css(theme, brand)
+def css_text(values: dict[str, str]) -> str:
     return "; ".join(f"{key}: {value}" for key, value in values.items())
 
 

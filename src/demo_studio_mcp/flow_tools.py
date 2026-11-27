@@ -131,30 +131,39 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
         title: Annotated[str, Field(description="Scene title.")],
         flow_spec: Annotated[str, Field(description="FlowSpec JSON object.")],
         narration_script: Annotated[str | None, Field(description="Spoken script. Align steps to sentence indexes.")] = None,
-        theme: Annotated[str | None, Field(description="Optional theme override for this scene.")] = None,
+        theme: Annotated[str | None, Field(description="Optional theme for this scene only: any name from demo_list_themes, or gen-<rrggbb>-dark, mood-tech-dark, and so on.")] = None,
         background_path: Annotated[
             str | None,
             Field(description="Optional image or video behind the diagram. It is copied into the project."),
         ] = None,
         background_dim: Annotated[float, Field(description="Theme-colour cover over the background, 0 to 0.95.")] = 0.55,
+        backdrop: Annotated[str | None, Field(description='Optional JSON backdrop override, e.g. {"style": "grid", "animated": true}.')] = None,
     ) -> str:
         """
         Append a flow diagram scene.
 
         The spec is validated first. Nothing is added when validation fails.
         camera_mode "static" keeps the whole diagram framed for the full scene.
+        layout: left_to_right, right_to_left, top_to_bottom, bottom_to_top, radial (hub in the
+        centre), or auto. flow_spec.style restyles this diagram, for example
+        {"node": {"shape": "pill", "fill": "glass"}, "edge": {"curve": "elbow", "dash": "dashed",
+        "arrow": true, "flow": true}, "packet": {"shape": "diamond"}}.
 
         Example:
-            demo_add_flow_diagram_scene(project_id="acme-api-3f9a1c", title="Checkout", flow_spec="{...}")
+            demo_add_flow_diagram_scene(project_id="acme-api-3f9a1c", title="Checkout", flow_spec="{...}", theme="blueprint")
         """
         spec, errors, warnings = validate_flow_payload(flow_spec)
         if errors or spec is None:
             return fmt_err("; ".join(errors) or "invalid flow_spec", "run demo_validate_flow_spec and fix the named field")
-        if theme and theme not in ("saas-dark", "saas-light", "terminal", "minimal"):
-            return fmt_err(f"unknown theme {theme}", "use saas-dark, saas-light, terminal, or minimal")
         try:
-            from demo_studio_mcp.scene_tools import background_asset
+            from demo_studio_mcp.scene_tools import background_asset, check_theme
+            from demo_studio_mcp.theme_tools import parse_json_object
 
+            check_theme(theme)
+            extra = parse_json_object(backdrop, "backdrop") or None
+        except ValueError as exc:
+            return fmt_err(str(exc), "call demo_list_themes, and pass backdrop as a JSON object")
+        try:
             project = store.load(project_id)
             scene = FlowScene(
                 scene_id=store.new_scene_id(),
@@ -165,6 +174,7 @@ def register_flow_tools(mcp, store: ProjectStore) -> None:
                 theme_override=theme,
                 background_path=background_asset(store, project, background_path),
                 background_dim=background_dim,
+                backdrop=extra,
             )
             project.scenes.append(scene)
             store.save(project)

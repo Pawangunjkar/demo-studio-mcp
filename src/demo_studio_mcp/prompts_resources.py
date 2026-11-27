@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 
-from demo_studio_mcp.models import BRAND_DEFAULTS, THEMES
+from demo_studio_mcp.models import BACKDROP_STYLES, FLOW_LAYOUTS
 from demo_studio_mcp.project_store import ProjectStore
+from demo_studio_mcp.themes import BUILTIN, GENERATOR_HELP, MOODS, custom_themes
 
 
 def register_prompts_resources(mcp, store: ProjectStore) -> None:
@@ -54,10 +55,11 @@ def register_prompts_resources(mcp, store: ProjectStore) -> None:
 
     @mcp.resource("demo://presets/themes")
     def themes_resource() -> str:
-        """JSON of every theme's CSS variables and brand defaults."""
+        """JSON of every curated and custom theme, plus how to build generated themes."""
+        specs = {**BUILTIN, **custom_themes()}
         payload = {
-            name: {"css": variables, "brand": BRAND_DEFAULTS[name]}
-            for name, variables in THEMES.items()
+            "themes": {name: spec.model_dump(mode="json", exclude_none=True) for name, spec in specs.items()},
+            "generated": GENERATOR_HELP,
         }
         return json.dumps(payload, indent=2)
 
@@ -74,7 +76,7 @@ Do this in order:
 1. Map the architecture from the file tree and README. Note entry points, services, data stores, and external APIs. Do not read every file.
 2. Choose 3 to 6 flows worth showing.
 3. Write narration at about 130 words per minute. One idea per sentence. Do not use jargon you have not just explained.
-4. Plan the scenes: an intro title, one flow diagram per key flow, a screenshot or web recording per UI moment, and an outro.
+4. Plan the scenes: an intro title, one flow diagram per key flow, a screenshot or web recording per UI moment, and an outro. Pick a look that fits the audience (demo_list_themes; preview with demo_preview_theme) and vary diagram layout and style where it helps the story.
 5. Show the plan as a numbered list. Then call demo_create_project and the demo_add_* tools in that order. Call demo_preview_frame on each flow scene before demo_render_project.
 6. Leave burn_subtitles at its default, false. The voice carries the explanation. The SRT sidecar is still written. Burn captions only when the video must be watched muted.
 """
@@ -117,12 +119,33 @@ Output one FlowSpec JSON object:
 - 3 to 6 steps aligned to narration sentences (at.sentence is zero-based)
 - step captions are optional and only 2 to 6 words, such as "Order saved". Put the explanation in the narration, not on screen. Leave caption off when the diagram labels are enough.
 - camera_mode is optional. "guided" (default) opens on the whole diagram, zooms toward each step, then returns to the overview. "static" keeps every node in frame and does not zoom.
+- layout is one of {", ".join(FLOW_LAYOUTS)}. Pick the direction that reads naturally: left_to_right for request paths, top_to_bottom for pipelines and layers, radial for one hub (an event bus, a platform core) with spokes, right_to_left or bottom_to_top for right-to-left reading or upward data flows.
+- style is optional and restyles only this diagram: {{"node": {{"shape": "rounded|pill|sharp", "fill": "solid|glass|outline|gradient|tinted", "border_width": 1, "glow": true}}, "edge": {{"curve": "bezier|straight|elbow", "dash": "solid|dashed|dotted", "width": 3, "arrow": true, "flow": true}}, "packet": {{"shape": "dot|square|diamond|ring", "size": 1, "glow": true}}}}. Elbow edges with arrows read as formal architecture; bezier with flowing packets reads as live traffic.
 - the last step stays on screen until the scene ends
 
 Call demo_validate_flow_spec before demo_add_flow_diagram_scene.
 
 Example:
 {json.dumps(example, indent=2)}
+"""
+
+    @mcp.prompt()
+    def design_theme(brand: str = "", mood: str = "", audience: str = "") -> str:
+        """Design a custom visual theme (palette, backdrop, diagram style) and apply it."""
+        return f"""Design a visual theme for a Demo Studio video.
+
+Brand or product: {brand or "(not given; ask for a brand colour or pick one that fits)"}
+Mood: {mood or "(pick one: " + ", ".join(MOODS) + ")"}
+Audience: {audience or "(general)"}
+
+Steps:
+1. Call demo_list_themes. If a curated theme already fits, use it, optionally with brand colours via demo_update_project_settings.
+2. Otherwise try generated themes first, since they need no setup: gen-<rrggbb>-dark or -light, with an optional harmony (analogous, complementary, triadic, split, mono) and backdrop ({", ".join(BACKDROP_STYLES)}), or mood-<mood>-dark/light.
+3. Preview two or three candidates with demo_preview_theme(theme, kind="flow") and kind="title". Look at the PNGs and pick one.
+4. To keep it, call demo_create_theme with extends or base_color, then override palette, backdrop, node_style, edge_style, packet_style, fonts, title_layout. Fix any low-contrast warning it reports.
+5. Apply it with demo_update_project_settings(project_id, theme=...). Use theme_override on single scenes for contrast, such as a split-layout title in a bolder theme.
+
+Guidelines: animated backdrops look premium but should stay subtle (intensity 0.4 to 0.65). Keep text contrast at 4.5:1 or more. Use one accent colour for motion (edges, packets) and the primary colour for emphasis.
 """
 
     @mcp.prompt()

@@ -146,7 +146,7 @@ def _ranks(spec: FlowSpec, ignored: set[str]) -> dict[str, int]:
 
 
 def _direction(spec: FlowSpec, ranks: dict[str, int]) -> str:
-    if spec.layout in ("left_to_right", "top_to_bottom"):
+    if spec.layout != "auto":
         return spec.layout
     columns: dict[int, int] = {}
     for value in ranks.values():
@@ -176,7 +176,10 @@ def _place(boxes: dict[str, NodeBox], ranks: dict[str, int], direction: str, wid
     margin_x = width * 0.08
     margin_y = height * 0.08
     gap = 60 * scale
-    if direction == "left_to_right":
+    if direction == "radial":
+        _place_radial(boxes, spec, ignored, width, height)
+        return
+    if direction in ("left_to_right", "right_to_left"):
         usable = width - 2 * margin_x
         slot = usable / max(1, len(order))
         for index, rank in enumerate(order):
@@ -202,6 +205,33 @@ def _place(boxes: dict[str, NodeBox], ranks: dict[str, int], direction: str, wid
                 box.y = center_y
                 box.x = cursor + box.w / 2
                 cursor += box.w + gap
+    for box in boxes.values():
+        if direction == "right_to_left":
+            box.x = width - box.x
+        elif direction == "bottom_to_top":
+            box.y = height - box.y
+
+
+def radial_hub(spec: FlowSpec, ignored: set[str]) -> str:
+    """The node with the most connections; ties go to the earliest node."""
+    degree = {node.id: 0 for node in spec.nodes}
+    for edge in spec.edges:
+        if edge.id in ignored:
+            continue
+        degree[edge.from_node] = degree.get(edge.from_node, 0) + 1
+        degree[edge.to] = degree.get(edge.to, 0) + 1
+    return max(spec.nodes, key=lambda node: (degree.get(node.id, 0), -spec.nodes.index(node))).id
+
+
+def _place_radial(boxes: dict[str, NodeBox], spec: FlowSpec, ignored: set[str], width: int, height: int) -> None:
+    hub = radial_hub(spec, ignored)
+    ring = [boxes[node.id] for node in spec.nodes if node.id != hub]
+    ring.sort(key=lambda box: box.rank)
+    boxes[hub].x, boxes[hub].y = width / 2, height / 2
+    for index, box in enumerate(ring):
+        angle = -math.pi / 2 + 2 * math.pi * index / max(1, len(ring))
+        box.x = width / 2 + width * 0.33 * math.cos(angle)
+        box.y = height / 2 + height * 0.32 * math.sin(angle)
 
 
 def _predecessors(spec: FlowSpec, ignored: set[str]) -> dict[str, list[str]]:

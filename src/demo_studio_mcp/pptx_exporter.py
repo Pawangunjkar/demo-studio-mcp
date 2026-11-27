@@ -34,10 +34,10 @@ from demo_studio_mcp.models import (
     VideoClipScene,
     WebRecordingScene,
     display_badge,
-    theme_css,
 )
 from demo_studio_mcp.screenshot_animator import render_screenshot_html
 from demo_studio_mcp.subtitles import sentence_start_times, step_time
+from demo_studio_mcp.themes import scene_theme
 
 SLIDE_W = 12192000  # 13.333 in (16:9)
 SLIDE_H = 6858000   # 7.5 in
@@ -80,8 +80,7 @@ def _px(value: float) -> int:
 
 
 def _theme_palette(project: Project, scene=None) -> dict[str, str]:
-    name = getattr(scene, "theme_override", None) or project.settings.theme
-    css = theme_css(name, project.settings.brand)
+    css = scene_theme(project, scene).css
     return {
         "bg": _hex(css.get("--bg", "#0B1020"), "0B1020"),
         "text": _hex(css.get("--text", "#F8FAFC"), "F8FAFC"),

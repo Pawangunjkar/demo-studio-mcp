@@ -5,16 +5,25 @@
 <style>
   :root { {{ css }} }
   html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: {{ "transparent" if transparent else "var(--bg)" }}; color: var(--text); font-family: {{ font }}; }
+  body { background: transparent; }
   svg { width: 100%; height: 100%; }
   .node use { color: var(--accent); }
   .node-card { fill: var(--card); stroke: var(--line); }
-  .node-label { fill: var(--text); font-size: {{ [22, (height * 0.024)|round]|max }}px; font-weight: 650; }
+  .fill-glass .node-card { fill: var(--card); fill-opacity: 0.55; stroke: var(--glass-stroke); }
+  .fill-outline .node-card { fill: var(--bg); fill-opacity: 0.35; stroke: var(--primary); }
+  .fill-gradient .node-card { fill: url(#card-gradient); stroke: var(--line); }
+  .fill-tinted .node-card { fill: url(#card-tint); stroke: var(--primary); stroke-opacity: 0.5; }
+  .node-label { fill: var(--text); font-family: {{ heading_font }}; font-size: {{ [22, (height * 0.024)|round]|max }}px; font-weight: 650; }
   .node-sub { fill: var(--muted); font-size: {{ [16, ([22, height * 0.024]|max * 0.85)|round]|max }}px; }
   .group-label { font-size: {{ [14, (height * 0.018)|round]|max }}px; font-weight: 650; }
   .edge { fill: none; stroke: var(--accent); stroke-width: 3; }
+  .edge-mask { fill: none; stroke: #fff; }
+  #arrow path { fill: var(--accent); }
   .edge-label { fill: var(--text); font-size: {{ [14, (height * 0.017)|round]|max }}px; }
   .edge-chip-bg { fill: var(--bg); fill-opacity: 0.85; }
-  .packet { fill: var(--primary); filter: drop-shadow(0 0 8px var(--primary)); }
+  .packet .shape { fill: var(--primary); }
+  .packet .shape.ring { fill: none; stroke: var(--primary); }
+  .packet-glow .packet { filter: drop-shadow(0 0 8px var(--primary)); }
   #caption {
     position: absolute; left: 50%; top: 3.2%; transform: translateX(-50%);
     max-width: 70%; text-align: center; color: var(--text); background: var(--card);
@@ -26,15 +35,34 @@
 </style>
 </head>
 <body>
+  {% include "_backdrop.html.j2" %}
   {% include "_background.html.j2" %}
   {% include "icons.svg.j2" %}
   <svg id="surface" viewBox="0 0 {{ width }} {{ height }}">
+    <defs>
+      <linearGradient id="card-gradient" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" style="stop-color: var(--card)"></stop>
+        <stop offset="1" style="stop-color: var(--primary); stop-opacity: 0.55"></stop>
+      </linearGradient>
+      <linearGradient id="card-tint" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" style="stop-color: var(--primary); stop-opacity: 0.28"></stop>
+        <stop offset="1" style="stop-color: var(--primary); stop-opacity: 0.12"></stop>
+      </linearGradient>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse" markerUnits="strokeWidth">
+        <path d="M 0 0 L 10 5 L 0 10 z"></path>
+      </marker>
+      {% for edge in edges %}
+      <mask id="mask-{{ edge.id }}" maskUnits="userSpaceOnUse" x="{{ -width }}" y="{{ -height }}" width="{{ width * 3 }}" height="{{ height * 3 }}">
+        <path id="edgemask-{{ edge.id }}" class="edge-mask" d="{{ edge.d }}"></path>
+      </mask>
+      {% endfor %}
+    </defs>
     <g id="camera">
       {% for edge in edges %}
-      <path id="edge-{{ edge.id }}" class="edge" d="{{ edge.d }}" style="opacity:0"></path>
+      <path id="edge-{{ edge.id }}" class="edge" d="{{ edge.d }}" mask="url(#mask-{{ edge.id }})" style="opacity:0"></path>
       {% endfor %}
       {% for packet in packets %}
-      <circle id="pkt-{{ packet.id }}" class="packet" r="7" cx="0" cy="0" opacity="0"></circle>
+      <g id="pkt-{{ packet.id }}" class="packet" opacity="0"></g>
       {% endfor %}
       {% for edge in edges %}
       {% if edge.label %}
@@ -50,7 +78,7 @@
       {% for node in nodes %}
       <g id="node-{{ node.id }}" class="node" style="opacity:0.35">
         <g class="halo" id="halo-{{ node.id }}">
-          <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="16"></rect>
+          <rect class="node-card" x="{{ node.x - node.w/2 }}" y="{{ node.y - node.h/2 }}" width="{{ node.w }}" height="{{ node.h }}" rx="{{ corner_radius }}"></rect>
           <use href="#icon-{{ node.icon }}" x="{{ node.x - node.w/2 + 16 }}" y="{{ node.y - 16 }}" width="32" height="32"></use>
           <text class="node-label" x="{{ node.x - node.w/2 + 60 }}" y="{{ node.y - (8 if node.subtitle else 0) }}">{{ node.label }}</text>
           {% if node.subtitle %}<text class="node-sub" x="{{ node.x - node.w/2 + 60 }}" y="{{ node.y + 18 }}">{{ node.subtitle }}</text>{% endif %}
@@ -63,9 +91,13 @@
   <script src="gsap.min.js"></script>
   <script>
     const DATA = {{ data_json }};
+    const STYLE = DATA.style;
     const SVG_NS = "http://www.w3.org/2000/svg";
     let master = null;
     let fitted = false;
+    function pillPad() {
+      return STYLE.node.shape === "pill" ? 12 + 18 * scaleOf() : 0;
+    }
 
     function scaleOf() {
       return Math.min(DATA.width / 1920, DATA.height / 1080);
@@ -153,6 +185,53 @@
       return widest;
     }
     function reflow() {
+      if (DATA.direction === "radial") {
+        reflowRadial();
+        return;
+      }
+      reflowLayered();
+      DATA.nodes.forEach((node) => {
+        if (node.fixed) return;
+        if (DATA.direction === "right_to_left") node.x = DATA.width - node.x;
+        if (DATA.direction === "bottom_to_top") node.y = DATA.height - node.y;
+      });
+    }
+    function ringOverlaps(ring, rx, ry) {
+      const pad = 24 * scaleOf();
+      const spots = ring.map((node, index) => {
+        const angle = -Math.PI / 2 + 2 * Math.PI * index / ring.length;
+        return {x: rx * Math.cos(angle), y: ry * Math.sin(angle), w: node.w, h: node.h};
+      });
+      return spots.some((a, index) => {
+        const b = spots[(index + 1) % spots.length];
+        if (a === b) return false;
+        return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + pad && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + pad;
+      });
+    }
+    function reflowRadial() {
+      const scale = scaleOf();
+      const free = DATA.nodes.filter((node) => !node.fixed);
+      const hub = free.find((node) => node.id === DATA.hub);
+      const ring = free.filter((node) => node !== hub).sort((a, b) => (a.rank - b.rank) || (a.order - b.order));
+      const cx = DATA.width / 2;
+      const cy = DATA.height / 2;
+      if (hub) { hub.x = cx; hub.y = cy; }
+      if (!ring.length) return;
+      const maxW = Math.max.apply(null, ring.map((node) => node.w));
+      const maxH = Math.max.apply(null, ring.map((node) => node.h));
+      let rx = Math.max(DATA.width * 0.3, (hub ? hub.w / 2 : 0) + maxW / 2 + 90 * scale);
+      let ry = Math.max(DATA.height * 0.3, (hub ? hub.h / 2 : 0) + maxH / 2 + 70 * scale);
+      for (let pass = 0; pass < 24 && ring.length > 1 && ringOverlaps(ring, rx, ry); pass += 1) {
+        rx *= 1.07;
+        ry *= 1.07;
+      }
+      ring.forEach((node, index) => {
+        const angle = -Math.PI / 2 + 2 * Math.PI * index / ring.length;
+        node.x = cx + rx * Math.cos(angle);
+        node.y = cy + ry * Math.sin(angle);
+      });
+    }
+    function reflowLayered() {
       const scale = scaleOf();
       const marginX = DATA.width * 0.08;
       const marginY = DATA.height * 0.08;
@@ -164,7 +243,7 @@
       const order = Object.keys(columns).map(Number).sort((a, b) => a - b);
       if (!order.length) return;
       const crossMin = DATA.height * 0.10;
-      if (DATA.direction === "top_to_bottom") {
+      if (DATA.direction === "top_to_bottom" || DATA.direction === "bottom_to_top") {
         order.forEach((rank) => columns[rank].sort((a, b) => a.x - b.x));
         const heights = order.map((rank) => Math.max.apply(null, columns[rank].map((node) => node.h)));
         const chipMins = [];
@@ -217,16 +296,23 @@
     function paintNode(node) {
       const left = node.x - node.w / 2;
       const top = node.y - node.h / 2;
-      const textX = left + 60;
+      const pad = pillPad();
+      const textX = left + 60 + pad;
       const label = document.querySelector("#node-" + node.id + " .node-label");
       const sub = document.querySelector("#node-" + node.id + " .node-sub");
       const icon = document.querySelector("#node-" + node.id + " use");
       const rect = document.querySelector("#node-" + node.id + " .node-card");
+      const scale = scaleOf();
+      const shape = STYLE.node.shape;
       rect.setAttribute("x", left);
       rect.setAttribute("y", top);
       rect.setAttribute("width", node.w);
       rect.setAttribute("height", node.h);
-      icon.setAttribute("x", left + 16);
+      rect.setAttribute("rx", shape === "pill" ? node.h / 2 : shape === "sharp" ? 3 * scale : DATA.radius * Math.max(0.6, scale));
+      const border = STYLE.node.fill === "outline" ? Math.max(2, STYLE.node.border_width) : STYLE.node.border_width;
+      rect.style.strokeWidth = border * Math.max(0.75, scale);
+      if (node.color) rect.style.stroke = node.color;
+      icon.setAttribute("x", left + 16 + pad);
       icon.setAttribute("y", node.y - 16);
       label.style.fontSize = node.labelSize + "px";
       label.textContent = "";
@@ -257,12 +343,59 @@
       const factor = Math.min.apply(null, scales);
       return [box.x + dx * factor, box.y + dy * factor];
     }
+    function fx(value) {
+      return value.toFixed(1);
+    }
+    function roundedPath(points, radius) {
+      let d = "M " + fx(points[0][0]) + " " + fx(points[0][1]);
+      for (let index = 1; index < points.length - 1; index += 1) {
+        const prev = points[index - 1], at = points[index], next = points[index + 1];
+        const inLen = Math.hypot(at[0] - prev[0], at[1] - prev[1]);
+        const outLen = Math.hypot(next[0] - at[0], next[1] - at[1]);
+        if (inLen < 1e-6 || outLen < 1e-6) continue;
+        const k = Math.min(radius, inLen / 2, outLen / 2);
+        const ax = at[0] - (at[0] - prev[0]) / inLen * k, ay = at[1] - (at[1] - prev[1]) / inLen * k;
+        const bx = at[0] + (next[0] - at[0]) / outLen * k, by = at[1] + (next[1] - at[1]) / outLen * k;
+        d += " L " + fx(ax) + " " + fx(ay) + " Q " + fx(at[0]) + " " + fx(at[1]) + " " + fx(bx) + " " + fx(by);
+      }
+      const last = points[points.length - 1];
+      return d + " L " + fx(last[0]) + " " + fx(last[1]);
+    }
+    function elbowGeometry(source, target) {
+      const dx = target.x - source.x;
+      const dy = target.y - source.y;
+      let points;
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        const sx = source.x + Math.sign(dx) * source.w / 2;
+        const tx = target.x - Math.sign(dx) * target.w / 2;
+        const mx = (sx + tx) / 2;
+        points = [[sx, source.y], [mx, source.y], [mx, target.y], [tx, target.y]];
+      } else {
+        const sy = source.y + Math.sign(dy) * source.h / 2;
+        const ty = target.y - Math.sign(dy) * target.h / 2;
+        const my = (sy + ty) / 2;
+        points = [[source.x, sy], [source.x, my], [target.x, my], [target.x, ty]];
+      }
+      return {
+        d: roundedPath(points, 18 * scaleOf()),
+        x0: points[0][0], y0: points[0][1], x1: points[3][0], y1: points[3][1],
+        mx: (points[1][0] + points[2][0]) / 2,
+        my: (points[1][1] + points[2][1]) / 2
+      };
+    }
     function edgeGeometry(edge) {
       const source = byId(edge.from);
       const target = byId(edge.to);
+      if (STYLE.edge.curve === "elbow") return elbowGeometry(source, target);
       const start = border(source, target.x, target.y);
       const end = border(target, source.x, source.y);
       const x0 = start[0], y0 = start[1], x1 = end[0], y1 = end[1];
+      if (STYLE.edge.curve === "straight") {
+        return {
+          d: "M " + fx(x0) + " " + fx(y0) + " L " + fx(x1) + " " + fx(y1),
+          x0: x0, y0: y0, x1: x1, y1: y1, mx: (x0 + x1) / 2, my: (y0 + y1) / 2
+        };
+      }
       const c1x = x0 + (x1 - x0) * 0.4;
       const c1y = y0 + (y1 - y0) * 0.4;
       const c2x = x1 - (x1 - x0) * 0.4;
@@ -320,6 +453,8 @@
         const geom = edgeGeometry(edge);
         const path = document.getElementById("edge-" + edge.id);
         if (path) path.setAttribute("d", geom.d);
+        const mask = document.getElementById("edgemask-" + edge.id);
+        if (mask) mask.setAttribute("d", geom.d);
         placeLabel(edge, geom);
       });
     }
@@ -385,6 +520,10 @@
     function measureNodes() {
       const scale = scaleOf();
       const typeScale = DATA.typeScale || 1;
+      const edgeSize = Math.max(14, Math.round(DATA.height * 0.017)) * typeScale;
+      const groupSize = Math.max(14, Math.round(DATA.height * 0.018)) * typeScale;
+      document.querySelectorAll(".edge-label").forEach((el) => { el.style.fontSize = edgeSize + "px"; });
+      document.querySelectorAll(".group-label").forEach((el) => { el.style.fontSize = groupSize + "px"; });
       DATA.nodes.forEach((node) => {
         const label = document.querySelector("#node-" + node.id + " .node-label");
         const sub = document.querySelector("#node-" + node.id + " .node-sub");
@@ -395,7 +534,7 @@
         node.labelSize = fitted.size;
         const subFit = sub ? fitSub(sub, typeScale) : {width: 0, size: 0};
         node.subSize = sub ? subFit.size : 0;
-        node.w = Math.max(220 * scale, 76 + Math.max(fitted.width, subFit.width));
+        node.w = Math.max(220 * scale, 76 + 2 * pillPad() + Math.max(fitted.width, subFit.width));
         const subBlock = sub ? subFit.size * 1.2 + 6 : 0;
         const block = fitted.lines.length * fitted.size * 1.25 + subBlock;
         node.h = Math.max(96 * scale, block + 48 * scale);
@@ -419,8 +558,11 @@
     function fitCards() {
       DATA.restOpacity = DATA.nodes.length <= 3 ? 0.5 : 0.35;
       document.querySelectorAll(".node").forEach((el) => { el.style.opacity = String(DATA.restOpacity); });
-      const radius = 10.5 * scaleOf();
-      document.querySelectorAll(".packet").forEach((dot) => dot.setAttribute("r", radius.toFixed(2)));
+      const surface = document.getElementById("surface");
+      surface.classList.add("fill-" + STYLE.node.fill);
+      if (STYLE.packet.glow) surface.classList.add("packet-glow");
+      styleEdges();
+      buildPackets();
       DATA.typeScale = 1;
       measureNodes();
       placeAll();
@@ -440,9 +582,51 @@
       DATA.nodes.forEach((node) => { DATA.cameras[node.id] = focusPose(node); });
       fitted = true;
     }
+    function styleEdges() {
+      const scale = scaleOf();
+      const edge = STYLE.edge;
+      const width = edge.width * Math.max(0.75, scale);
+      let dash = null;
+      if (edge.dash === "dotted") dash = [0.01, width * 2.6];
+      else if (edge.dash === "dashed" || edge.flow) dash = [width * 4, width * 3.2];
+      DATA.dashPeriod = dash ? dash[0] + dash[1] : 0;
+      document.querySelectorAll(".edge").forEach((path) => {
+        path.style.strokeWidth = width;
+        if (dash) path.style.strokeDasharray = dash.join(" ");
+        if (edge.dash === "dotted") path.style.strokeLinecap = "round";
+        if (edge.arrow) path.setAttribute("marker-end", "url(#arrow)");
+      });
+      document.querySelectorAll(".edge-mask").forEach((path) => { path.style.strokeWidth = width * 4 + 16 * scale; });
+    }
+    function buildPackets() {
+      const packet = STYLE.packet;
+      const r = 10.5 * scaleOf() * packet.size;
+      document.querySelectorAll(".packet").forEach((group) => {
+        while (group.firstChild) group.removeChild(group.firstChild);
+        let shape;
+        if (packet.shape === "square") {
+          shape = document.createElementNS(SVG_NS, "rect");
+          shape.setAttribute("x", -r * 0.85);
+          shape.setAttribute("y", -r * 0.85);
+          shape.setAttribute("width", r * 1.7);
+          shape.setAttribute("height", r * 1.7);
+          shape.setAttribute("rx", r * 0.2);
+        } else if (packet.shape === "diamond") {
+          shape = document.createElementNS(SVG_NS, "polygon");
+          const k = r * 1.2;
+          shape.setAttribute("points", "0," + (-k) + " " + k + ",0 0," + k + " " + (-k) + ",0");
+        } else {
+          shape = document.createElementNS(SVG_NS, "circle");
+          shape.setAttribute("r", packet.shape === "ring" ? r * 0.85 : r);
+          if (packet.shape === "ring") shape.style.strokeWidth = r * 0.45;
+        }
+        shape.setAttribute("class", "shape " + packet.shape);
+        group.appendChild(shape);
+      });
+    }
     function edgeLen(id) {
-      const path = document.getElementById("edge-" + id);
-      const len = path.getTotalLength();
+      const path = document.getElementById("edgemask-" + id);
+      const len = path.getTotalLength() + 2;
       path.style.strokeDasharray = String(len);
       path.style.strokeDashoffset = String(len);
       return len;
@@ -459,7 +643,7 @@
         step.reveal_edges.forEach((id) => {
           const len = edgeLen(id);
           master.to("#edge-" + id, {opacity: 1, duration: 0.2}, step.t);
-          master.fromTo("#edge-" + id, {strokeDashoffset: len}, {strokeDashoffset: 0, duration: 0.8, ease: "power1.out"}, step.t);
+          master.fromTo("#edgemask-" + id, {strokeDashoffset: len}, {strokeDashoffset: 0, duration: 0.8, ease: "power1.out"}, step.t);
           const chip = document.getElementById("chip-" + id);
           if (chip) master.to(chip, {opacity: 1, duration: 0.3}, step.t + 0.4);
         });
@@ -518,8 +702,12 @@
     const RANGES = activeRanges();
     function accentColor(alpha) {
       const raw = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#22D3EE";
-      const hex = raw.replace("#", "");
-      if (hex.length < 6) return "rgba(34,211,238," + alpha + ")";
+      if (raw.startsWith("rgb")) {
+        const parts = raw.match(/[\d.]+/g);
+        return "rgba(" + parts[0] + "," + parts[1] + "," + parts[2] + "," + alpha + ")";
+      }
+      let hex = raw.replace("#", "");
+      if (hex.length <= 4) hex = hex.slice(0, 3).split("").map((c) => c + c).join("");
       const r = parseInt(hex.slice(0, 2), 16);
       const g = parseInt(hex.slice(2, 4), 16);
       const b = parseInt(hex.slice(4, 6), 16);
@@ -537,7 +725,7 @@
         }
         const started = RANGES.find((range) => range.id === node.id).start;
         const pulse = 0.5 + 0.5 * Math.abs(Math.sin(((t - started) % 1.2) / 1.2 * Math.PI));
-        halo.style.filter = "drop-shadow(0 0 18px " + accentColor(pulse.toFixed(3)) + ")";
+        halo.style.filter = STYLE.node.glow ? "drop-shadow(0 0 18px " + accentColor(pulse.toFixed(3)) + ")" : "none";
         halo.setAttribute("transform", "translate(" + node.x + " " + node.y + ") scale(1.02) translate(" + (-node.x) + " " + (-node.y) + ")");
       });
     }
@@ -555,10 +743,17 @@
         const len = path.getTotalLength();
         const u = ((t - packet.start) / 1.1) % 1;
         const pt = path.getPointAtLength(u * len);
-        dot.setAttribute("cx", pt.x);
-        dot.setAttribute("cy", pt.y);
+        const ahead = path.getPointAtLength(Math.min(len, u * len + 1));
+        const turn = STYLE.packet.shape === "square" || STYLE.packet.shape === "diamond"
+          ? Math.atan2(ahead.y - pt.y, ahead.x - pt.x) * 180 / Math.PI : 0;
+        dot.setAttribute("transform", "translate(" + pt.x.toFixed(2) + " " + pt.y.toFixed(2) + ") rotate(" + turn.toFixed(1) + ")");
         dot.setAttribute("opacity", "1");
       });
+    }
+    function flowEdges(t) {
+      if (!STYLE.edge.flow || !DATA.dashPeriod) return;
+      const offset = String(-((t * 40 * scaleOf()) % DATA.dashPeriod));
+      document.querySelectorAll(".edge").forEach((path) => { path.style.strokeDashoffset = offset; });
     }
     window.__ready = false;
     window.seekTo = function(t) {
@@ -573,6 +768,8 @@
       caption.textContent = text;
       caption.style.opacity = text ? "1" : "0";
       placePackets(t);
+      flowEdges(t);
+      if (window.__backdropAt) window.__backdropAt(t);
       requestAnimationFrame(() => { window.__ready = true; });
     };
     document.fonts.ready.then(() => {

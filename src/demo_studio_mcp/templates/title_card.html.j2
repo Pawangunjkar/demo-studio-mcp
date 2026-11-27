@@ -4,19 +4,41 @@
 <meta charset="utf-8">
 <style>
   :root { {{ css }} }
+  * { box-sizing: border-box; }
   html, body { margin: 0; width: {{ width }}px; height: {{ height }}px; overflow: hidden; background: {{ "transparent" if transparent else "var(--bg)" }}; color: var(--text); font-family: {{ font }}; }
+  body { background: transparent; }
   #stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
   .card { width: 78%; text-align: center; }
   .badge { display: inline-block; letter-spacing: 0.16em; color: var(--accent); font-size: {{ (height * 0.028)|round }}px; margin-bottom: 18px; }
-  h1 { font-size: {{ (height * (0.09 if style == 'intro' else 0.07))|round }}px; margin: 0 0 16px; line-height: 1.05; }
+  h1 { font-family: {{ heading_font }}; font-size: {{ (height * (0.09 if style == 'intro' else 0.07))|round }}px; margin: 0 0 16px; line-height: 1.05; }
   p { margin: 0 auto; max-width: 80%; color: var(--muted); font-size: {{ (height * 0.035)|round }}px; }
-  .bar { width: 120px; height: 6px; margin: 28px auto 0; border-radius: 99px; background: var(--primary); }
+  .bar { width: 120px; height: 6px; margin: 28px auto 0; border-radius: 99px; background: linear-gradient(90deg, var(--primary), var(--accent)); }
+  {% if title_layout == "left" %}
+  #stage { justify-content: flex-start; padding-left: {{ (width * 0.09)|round }}px; }
+  .card { width: 70%; text-align: left; }
+  p { margin: 0; max-width: 85%; }
+  .bar { margin: 28px 0 0; }
+  {% elif title_layout == "split" %}
+  #stage { justify-content: flex-start; }
+  .panel {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 38%;
+    background: linear-gradient(160deg, var(--primary), var(--accent));
+    display: flex; align-items: center; justify-content: center;
+    clip-path: polygon(0 0, 100% 0, 86% 100%, 0 100%);
+  }
+  .panel .badge { color: var(--on-primary); font-weight: 800; font-size: {{ (height * 0.04)|round }}px; margin: 0; padding: 0 12%; text-align: center; line-height: 1.2; }
+  .card { width: 54%; margin-left: 42%; text-align: left; }
+  p { margin: 0; max-width: 95%; }
+  .bar { margin: 28px 0 0; }
+  {% endif %}
 </style>
 </head>
 <body>
+  {% include "_backdrop.html.j2" %}
   {% include "_background.html.j2" %}
+  {% if title_layout == "split" %}<div class="panel">{% if badge %}<div class="badge">{{ badge }}</div>{% endif %}</div>{% endif %}
   <div id="stage"><div class="card">
-    {% if badge %}<div class="badge">{{ badge }}</div>{% endif %}
+    {% if badge and title_layout != "split" %}<div class="badge">{{ badge }}</div>{% endif %}
     <h1>{{ title }}</h1>
     {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
     <div class="bar"></div>
@@ -25,13 +47,22 @@
   <script>
     const DURATION = {{ duration }};
     const master = gsap.timeline({paused: true});
+    {% if title_layout == "split" %}
+    master.from(".panel", {xPercent: -100, duration: 0.7, ease: "power3.out"}, 0);
+    master.from(".card", {opacity: 0, x: 40, duration: 0.7, ease: "power2.out"}, 0.25);
+    {% elif title_layout == "left" %}
+    master.from(".card", {opacity: 0, x: -30, duration: 0.7, ease: "power2.out"}, 0.15);
+    {% else %}
     master.from(".card", {opacity: 0, scale: 0.96, duration: 0.7, ease: "power2.out"}, 0.15);
-    window.__staticFrom = master.duration() + 0.05;
+    {% endif %}
+    master.from(".bar", {scaleX: 0, transformOrigin: "{{ 'center' if title_layout == 'center' else 'left' }} center", duration: 0.6, ease: "power2.out"}, 0.5);
+    if (!window.__backdropAnimated) window.__staticFrom = master.duration() + 0.05;
     master.to({}, {duration: DURATION});
     window.__ready = false;
     window.seekTo = function(t) {
       window.__ready = false;
       master.pause(t);
+      if (window.__backdropAt) window.__backdropAt(t);
       requestAnimationFrame(() => { window.__ready = true; });
     };
     document.fonts.ready.then(() => requestAnimationFrame(() => { window.__ready = true; }));

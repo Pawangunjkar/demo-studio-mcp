@@ -20,9 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Render progress never goes backwards.** Frame progress is nested inside each scene's share of the bar instead of jumping to a fixed 30–70% range.
 - Title badges are no longer always uppercased (`aOS` became `AOS`), in video and in `.pptx` export.
 - The render cache key now includes scene padding and minimum scene length, so changing them re-renders affected scenes.
+- Custom fonts were rendered as Times: HTML autoescaping turned quotes in `font-family` into `&#39;` inside `<style>`. Fonts are now validated and passed unescaped.
+- Background images and animated backdrops are no longer hidden behind an opaque `body` background.
+- Edge and group labels in flow diagrams scale with the node text, so they stay readable at 1080p.
+- The render cache key uses the fully resolved theme, so editing a custom theme re-renders the scenes that use it.
 
 ### Added
 
+- **Theme engine.** 25 built-in themes (the original four keep their exact colours), plus generated themes from any colour (`gen-<rrggbb>[-dark|-light][-harmony][-backdrop]`) or mood (`mood-calm`, `mood-technical`, …) with WCAG contrast nudging, and custom JSON themes saved under `DEMO_STUDIO_HOME/themes` or shared through `DEMO_STUDIO_THEMES_DIR`. Unknown names suggest the closest match.
+- Theme tools: `demo_list_themes`, `demo_create_theme` (start from a theme, colour, or mood and override palette, backdrop, node/edge/packet style, fonts, title layout, corner radius), `demo_preview_theme` (1280×720 PNG on a title, summary, or flow sample), and `demo_delete_theme` (dry run unless confirmed). New `design_theme` prompt.
+- **Animated backdrops.** 13 deterministic canvas styles (`solid`, `gradient`, `radial`, `mesh`, `aurora`, `grid`, `dots`, `blueprint`, `waves`, `particles`, `bokeh`, `noise`, `stripes`) with vignette and grain, set per theme, per project (`backdrop`), or per scene.
+- **Flow diagram styles and directions.** `flow_spec.layout` adds `right_to_left`, `bottom_to_top`, and `radial` (hub in the centre); `flow_spec.style` sets node shape/fill/border/glow, edges (`bezier`, `elbow`, `straight`, dashed, marching, arrowheads, width), and packet shape/size/trail. A project-wide `flow_style` applies to every diagram.
+- Title card `layout`: `center`, `left`, or `split` (gradient side panel). Title, summary, and flow scenes accept `theme_override` and `backdrop`.
+- `demo_update_project_settings` takes `backdrop` and `flow_style`, accepts `rgb()`/`rgba()` colours, and `'theme'` resets a single override.
 - Render jobs waiting behind another render report `stage: waiting_for_slot`, a live `queue_position`, and `waiting_behind` in `demo_get_render_status`; `demo_render_project(async_mode=true)` says up front when the job will wait.
 - `demo_update_project_settings`: brand colours (hex), font, default voice, fps, transition, and padding after a project is created. A theme change resets the palette unless colours are passed too.
 - `demo_update_scene(patch=...)`: deep-merge any scene field (for example `{"flow_spec": {"camera_mode": "static"}}` or new `zoom_regions`), validated before saving; managed fields are protected and unknown fields are named in the error.

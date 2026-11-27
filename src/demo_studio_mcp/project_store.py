@@ -23,7 +23,6 @@ from typing import Any
 
 from demo_studio_mcp.models import (
     RENDERER_VERSION,
-    BRAND_DEFAULTS,
     Brand,
     Project,
     Scene,
@@ -145,10 +144,9 @@ class ProjectStore:
         for sub in ("assets", "audio", "scenes", "renders", "out", "jobs"):
             (folder / sub).mkdir(parents=True, exist_ok=True)
         pair = resolution or default_resolution(aspect_ratio)
-        brand = Brand.model_validate(BRAND_DEFAULTS.get(theme, BRAND_DEFAULTS["saas-dark"]))
         settings = Settings(
-            theme=theme,  # type: ignore[arg-type]
-            brand=brand,
+            theme=theme,
+            brand=Brand(),
             aspect_ratio=aspect_ratio,  # type: ignore[arg-type]
             resolution=pair,
             fps=fps,  # type: ignore[arg-type]
@@ -289,6 +287,18 @@ def scene_asset_paths(project: Project, scene: Scene) -> list[Path]:
     return paths
 
 
+def _look(project: Project, scene: Scene) -> Any:
+    """The resolved theme, so editing a custom theme file re-renders the scenes that use it."""
+    if scene.type in ("video_clip", "web_recording"):
+        return None
+    from demo_studio_mcp.themes import scene_theme
+
+    try:
+        return scene_theme(project, scene).fingerprint()
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
 def content_hash(
     project: Project,
     scene: Scene,
@@ -306,9 +316,7 @@ def content_hash(
         "assets": assets,
         "resolution": list(settings.resolution),
         "fps": settings.fps,
-        "theme": scene.theme_override if getattr(scene, "theme_override", None) else settings.theme,
-        "brand": settings.brand.model_dump(),
-        "font_family": settings.font_family,
+        "look": _look(project, scene),
         "voice": voice,
         "tts_provider": tts_provider,
         "renderer_version": RENDERER_VERSION,

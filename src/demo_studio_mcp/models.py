@@ -4,60 +4,19 @@ Data models for Demo Studio MCP.
 Author: Pawan Gunjkar (pawangunjkar@gmail.com)
 
 Pydantic models for projects, scenes, flow specs, and render jobs.
-Themes are CSS variable maps. Resolution must match the aspect ratio.
+Themes live in themes.py. Resolution must match the aspect ratio.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDERER_VERSION = "6"
+RENDERER_VERSION = "7"
 
-THEMES: dict[str, dict[str, str]] = {
-    "saas-dark": {
-        "--bg": "#0B1020",
-        "--text": "#F8FAFC",
-        "--muted": "#94A3B8",
-        "--primary": "#6366F1",
-        "--accent": "#22D3EE",
-        "--card": "#151B2E",
-        "--line": "#334155",
-        "--caption-bg": "rgba(8, 12, 24, 0.82)",
-    },
-    "saas-light": {
-        "--bg": "#F8FAFC",
-        "--text": "#0F172A",
-        "--muted": "#475569",
-        "--primary": "#4F46E5",
-        "--accent": "#0891B2",
-        "--card": "#FFFFFF",
-        "--line": "#E2E8F0",
-        "--caption-bg": "rgba(255, 255, 255, 0.9)",
-    },
-    "terminal": {
-        "--bg": "#0C0F0A",
-        "--text": "#D1FAE5",
-        "--muted": "#6EE7B7",
-        "--primary": "#22C55E",
-        "--accent": "#A3E635",
-        "--card": "#11180F",
-        "--line": "#1F3A24",
-        "--caption-bg": "rgba(6, 12, 8, 0.88)",
-    },
-    "minimal": {
-        "--bg": "#111111",
-        "--text": "#FAFAFA",
-        "--muted": "#A3A3A3",
-        "--primary": "#E5E5E5",
-        "--accent": "#F5F5F5",
-        "--card": "#1C1C1C",
-        "--line": "#2E2E2E",
-        "--caption-bg": "rgba(0, 0, 0, 0.75)",
-    },
-}
-
+# Colours older projects stored as "brand"; equal to the theme, so they are dropped on load.
 BRAND_DEFAULTS: dict[str, dict[str, str]] = {
     "saas-dark": {"primary": "#6366F1", "accent": "#22D3EE", "text": "#F8FAFC", "background": "#0B1020"},
     "saas-light": {"primary": "#4F46E5", "accent": "#0891B2", "text": "#0F172A", "background": "#F8FAFC"},
@@ -88,11 +47,94 @@ MAX_FLOW_NODES = 12
 WARN_FLOW_NODES = 8
 
 
+COLOR_PATTERN = (
+    r"^(#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})"
+    r"|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(?:,\s*(?:0|1|0?\.\d+)\s*)?\))$"
+)
+Color = Annotated[str, Field(pattern=COLOR_PATTERN)]
+THEME_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
+LEGACY_FONT = "Inter, Segoe UI, Arial, sans-serif"
+UNSAFE_FONT = r"[;{}<>\\]"
+BACKDROP_STYLES = (
+    "solid", "gradient", "radial", "mesh", "aurora", "grid", "dots",
+    "blueprint", "waves", "particles", "bokeh", "noise", "stripes",
+)
+
+
 class Brand(BaseModel):
-    primary: str = "#6366F1"
-    accent: str = "#22D3EE"
-    text: str = "#F8FAFC"
-    background: str = "#0B1020"
+    """Project colour overrides on top of the project theme. None keeps the theme's colour."""
+
+    primary: Color | None = None
+    accent: Color | None = None
+    text: Color | None = None
+    background: Color | None = None
+
+
+class Backdrop(BaseModel):
+    """Procedural scene background. Colours default to the theme's primary, accent, and second background."""
+
+    model_config = {"extra": "forbid"}
+
+    style: Literal[BACKDROP_STYLES] = "solid"  # type: ignore[valid-type]
+    colors: list[Color] = Field(default_factory=list, max_length=4)
+    angle: float = Field(default=135, ge=0, le=360)
+    intensity: float = Field(default=0.5, ge=0, le=1)
+    animated: bool = False
+    speed: float = Field(default=1.0, ge=0.1, le=4)
+    vignette: bool = False
+    grain: bool = False
+
+
+class NodeStyle(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    shape: Literal["rounded", "pill", "sharp"] = "rounded"
+    fill: Literal["solid", "glass", "outline", "gradient", "tinted"] = "solid"
+    border_width: float = Field(default=1.0, ge=0, le=6)
+    glow: bool = True
+
+
+class EdgeStyle(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    curve: Literal["bezier", "straight", "elbow"] = "bezier"
+    dash: Literal["solid", "dashed", "dotted"] = "solid"
+    width: float = Field(default=3.0, ge=1, le=8)
+    arrow: bool = False
+    flow: bool = False
+
+
+class PacketStyle(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    shape: Literal["dot", "square", "diamond", "ring"] = "dot"
+    size: float = Field(default=1.0, ge=0.5, le=2.5)
+    glow: bool = True
+
+
+FLOW_STYLE_PARTS = {"node": NodeStyle, "edge": EdgeStyle, "packet": PacketStyle}
+
+
+def check_partial(model: type[BaseModel], value: dict[str, Any] | None, label: str) -> dict[str, Any] | None:
+    """Validate a partial style override (only the keys given) and return it unchanged."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be a JSON object")
+    model.model_validate(value)
+    return value
+
+
+def check_flow_style(style: dict[str, Any] | None) -> None:
+    if style is None:
+        return
+    if not isinstance(style, dict):
+        raise ValueError("style must be a JSON object with node, edge, and/or packet")
+    unknown = sorted(set(style) - set(FLOW_STYLE_PARTS))
+    if unknown:
+        raise ValueError(f"style accepts node, edge, and packet, not {', '.join(unknown)}")
+    for key, part in style.items():
+        check_partial(FLOW_STYLE_PARTS[key], part, f"style.{key}")
 
 
 class Transition(BaseModel):
@@ -101,9 +143,11 @@ class Transition(BaseModel):
 
 
 class Settings(BaseModel):
-    theme: Literal["saas-dark", "saas-light", "terminal", "minimal"] = "saas-dark"
+    theme: str = Field(default="saas-dark", pattern=THEME_NAME_PATTERN)
     brand: Brand = Field(default_factory=Brand)
-    font_family: str = "Inter, Segoe UI, Arial, sans-serif"
+    font_family: str | None = None
+    backdrop: dict[str, Any] | None = None
+    flow_style: dict[str, Any] | None = None
     aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
     resolution: tuple[int, int] = (1920, 1080)
     fps: Literal[24, 30, 60] = 30
@@ -112,6 +156,28 @@ class Settings(BaseModel):
     scene_padding_after_sec: float = 0.6
     min_scene_duration_sec: float = 2.0
     transition: Transition = Field(default_factory=Transition)
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_defaults(cls, data: Any) -> Any:
+        """Older projects stored the theme's own colours and the default font; treat those as no override."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        brand = data.get("brand")
+        if isinstance(brand, dict) and brand == BRAND_DEFAULTS.get(data.get("theme", "saas-dark")):
+            data["brand"] = {}
+        if data.get("font_family") == LEGACY_FONT:
+            data["font_family"] = None
+        return data
+
+    @model_validator(mode="after")
+    def valid_overrides(self) -> "Settings":
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        check_flow_style(self.flow_style)
+        if self.font_family is not None and (len(self.font_family) > 160 or re.search(UNSAFE_FONT, self.font_family)):
+            raise ValueError("font_family must be a plain CSS font list without ; { } < > or backslashes")
+        return self
 
     @model_validator(mode="after")
     def resolution_matches_aspect(self) -> "Settings":
@@ -252,13 +318,22 @@ class FlowStep(BaseModel):
     caption: str | None = None
 
 
+FLOW_LAYOUTS = ("left_to_right", "right_to_left", "top_to_bottom", "bottom_to_top", "radial", "auto")
+
+
 class FlowSpec(BaseModel):
-    layout: Literal["left_to_right", "top_to_bottom", "auto"] = "left_to_right"
+    layout: Literal[FLOW_LAYOUTS] = "left_to_right"  # type: ignore[valid-type]
     camera_mode: Literal["guided", "static"] = "guided"
     nodes: list[FlowNode]
     groups: list[FlowGroup] = Field(default_factory=list)
     edges: list[FlowEdge] = Field(default_factory=list)
     steps: list[FlowStep] = Field(default_factory=list)
+    style: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_style(self) -> "FlowSpec":
+        check_flow_style(self.style)
+        return self
 
 
 class SceneBase(BaseModel):
@@ -274,13 +349,24 @@ class SceneBase(BaseModel):
     content_hash: str | None = None
     clip_path: str | None = None
     error: str | None = None
+    theme_override: str | None = Field(default=None, pattern=THEME_NAME_PATTERN)
 
 
 class BackgroundMixin(BaseModel):
-    """Optional image or video behind title, summary, and flow scenes, dimmed toward the theme background."""
+    """Background for title, summary, and flow scenes.
+
+    background_path (image or video) wins over backdrop. backdrop is a partial override of the
+    theme's procedural backdrop, for example {"style": "aurora", "animated": true}.
+    """
 
     background_path: str | None = None
     background_dim: float = Field(default=0.55, ge=0, le=0.95)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_backdrop(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        return self
 
 
 class TitleScene(SceneBase, BackgroundMixin):
@@ -289,6 +375,7 @@ class TitleScene(SceneBase, BackgroundMixin):
     badge_text: str | None = None
     badge_case: BadgeCase = "auto"
     style: Literal["intro", "section", "outro"] = "intro"
+    layout: Literal["center", "left", "split"] | None = None
     requested_duration_sec: float | None = None
 
 
@@ -305,7 +392,6 @@ class SummaryScene(SceneBase, BackgroundMixin):
 class FlowScene(SceneBase, BackgroundMixin):
     type: Literal["flow"] = "flow"
     flow_spec: FlowSpec
-    theme_override: str | None = None
 
 
 class ScreenshotScene(SceneBase):
@@ -406,13 +492,10 @@ class RenderJob(BaseModel):
 
 
 def theme_css(name: str, brand: Brand | None = None) -> dict[str, str]:
-    css = dict(THEMES[name])
-    if brand is not None:
-        css["--primary"] = brand.primary
-        css["--accent"] = brand.accent
-        css["--text"] = brand.text
-        css["--bg"] = brand.background
-    return css
+    """CSS variables for any registered, generated, or custom theme, with brand overrides applied."""
+    from demo_studio_mcp.themes import css_variables, resolve_theme
+
+    return css_variables(resolve_theme(name), brand)
 
 
 def parse_scene(data: dict[str, Any]) -> Scene:

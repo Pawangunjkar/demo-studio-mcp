@@ -36,13 +36,15 @@ from demo_studio_mcp.binaries import (
 )
 from demo_studio_mcp.credential_store import CredentialStore
 from demo_studio_mcp.flow_tools import register_flow_tools
-from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, BRAND_DEFAULTS, THEMES, Settings
+from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, COLOR_PATTERN, Settings
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
 from demo_studio_mcp.prompts_resources import register_prompts_resources
 from demo_studio_mcp.recording_tools import register_recording_tools
 from demo_studio_mcp.render_jobs import JobManager
 from demo_studio_mcp.render_tools import register_render_tools
 from demo_studio_mcp.scene_tools import register_scene_tools
+from demo_studio_mcp.theme_tools import parse_json_object, register_theme_tools
+from demo_studio_mcp.themes import resolve_theme
 from demo_studio_mcp.tts_engine import (
     TLS_INSPECTION_HINT,
     is_ssl_error,
@@ -71,12 +73,14 @@ register_scene_tools(mcp, _store)
 register_flow_tools(mcp, _store)
 register_recording_tools(mcp, _store)
 register_render_tools(mcp, _store, _jobs)
+register_theme_tools(mcp, _store)
 register_prompts_resources(mcp, _store)
 
 from demo_studio_mcp import flow_tools as _flow_tools
 from demo_studio_mcp import recording_tools as _recording_tools
 from demo_studio_mcp import render_tools as _render_tools
 from demo_studio_mcp import scene_tools as _scene_tools
+from demo_studio_mcp import theme_tools as _theme_tools
 
 demo_add_title_scene = _scene_tools.demo_add_title_scene
 demo_add_screenshot_scene = _scene_tools.demo_add_screenshot_scene
@@ -94,8 +98,24 @@ demo_render_project = _render_tools.demo_render_project
 demo_get_render_status = _render_tools.demo_get_render_status
 demo_cancel_render = _render_tools.demo_cancel_render
 demo_export_presentation = _render_tools.demo_export_presentation
+demo_list_themes = _theme_tools.demo_list_themes
+demo_create_theme = _theme_tools.demo_create_theme
+demo_preview_theme = _theme_tools.demo_preview_theme
+demo_delete_theme = _theme_tools.demo_delete_theme
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
+_THEME = (
+    "Any theme from demo_list_themes (e.g. saas-dark, midnight-aurora, blueprint), a custom theme from "
+    "demo_create_theme, or a generated name: gen-<rrggbb>[-dark|-light][-harmony][-backdrop] or mood-<mood>[-dark|-light]."
+)
+_BACKDROP = (
+    'JSON backdrop override, e.g. {"style": "aurora", "animated": true, "intensity": 0.6}. Styles: solid, gradient, '
+    "radial, mesh, aurora, grid, dots, blueprint, waves, particles, bokeh, noise, stripes. Also colors, angle, speed, vignette, grain."
+)
+_FLOW_STYLE = (
+    'JSON flow style, e.g. {"node": {"shape": "pill", "fill": "glass"}, "edge": {"curve": "elbow", "dash": "dashed", '
+    '"arrow": true, "flow": true}, "packet": {"shape": "diamond"}}.'
+)
 _READ = ToolAnnotations(read_only_hint=True)
 _DESTROY = ToolAnnotations(destructive_hint=True)
 
@@ -237,7 +257,7 @@ def demo_list_voices(
 @mcp.tool(structured_output=False)
 def demo_create_project(
     name: Annotated[str, Field(description="Human-readable project name.")],
-    theme: Annotated[str, Field(description="saas-dark, saas-light, terminal, or minimal.")] = "saas-dark",
+    theme: Annotated[str, Field(description=_THEME)] = "saas-dark",
     aspect_ratio: Annotated[str, Field(description="16:9, 9:16, or 1:1.")] = "16:9",
     fps: Annotated[int, Field(description="24, 30, or 60.")] = 30,
     output_dir: Annotated[str | None, Field(description="Existing folder to create the project in. Default is DEMO_STUDIO_HOME.")] = None,
@@ -250,10 +270,13 @@ def demo_create_project(
     into that folder. The original paths are not kept.
 
     Example:
-        demo_create_project(name="Acme API Demo", theme="saas-dark", aspect_ratio="16:9", fps=30)
+        demo_create_project(name="Acme API Demo", theme="midnight-aurora", aspect_ratio="16:9", fps=30)
+        demo_create_project(name="Acme API Demo", theme="gen-e6007e-dark-triadic-aurora")
     """
-    if theme not in THEMES:
-        return fmt_err(f"unknown theme {theme}", "use saas-dark, saas-light, terminal, or minimal")
+    try:
+        resolve_theme(theme)
+    except ValueError as exc:
+        return fmt_err(str(exc), "call demo_list_themes")
     if aspect_ratio not in ALLOWED_RESOLUTIONS:
         return fmt_err(f"unknown aspect_ratio {aspect_ratio}", "use 16:9, 9:16, or 1:1")
     pair = None
@@ -353,19 +376,22 @@ def demo_get_project(
     return fmt_ok(f"Project {project.project_id}", lines, payload)
 
 
-_HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_COLOR = re.compile(COLOR_PATTERN)
 _UNSAFE_FONT = re.compile(r"[;{}<>\\]")
+_RESET = "theme"
 
 
 @mcp.tool(structured_output=False)
 def demo_update_project_settings(
     project_id: Annotated[str, Field(description=_PROJECT)],
-    theme: Annotated[str | None, Field(description="saas-dark, saas-light, terminal, or minimal. Resets brand colours to that theme unless colours are also passed.")] = None,
-    primary_color: Annotated[str | None, Field(description="Hex colour for highlights, packets, and number chips, e.g. #E6007E.")] = None,
-    accent_color: Annotated[str | None, Field(description="Hex colour for badges, edges, and icons.")] = None,
-    text_color: Annotated[str | None, Field(description="Hex colour for main text.")] = None,
-    background_color: Annotated[str | None, Field(description="Hex colour for the page background.")] = None,
-    font_family: Annotated[str | None, Field(description="CSS font list, e.g. 'Segoe UI, Arial, sans-serif'.")] = None,
+    theme: Annotated[str | None, Field(description=_THEME + " Changing it clears brand colour overrides unless colours are also passed.")] = None,
+    primary_color: Annotated[str | None, Field(description="Colour for highlights, packets, and number chips, e.g. #E6007E. 'theme' clears the override.")] = None,
+    accent_color: Annotated[str | None, Field(description="Colour for badges, edges, and icons. 'theme' clears the override.")] = None,
+    text_color: Annotated[str | None, Field(description="Colour for main text. 'theme' clears the override.")] = None,
+    background_color: Annotated[str | None, Field(description="Colour for the page background. 'theme' clears the override.")] = None,
+    font_family: Annotated[str | None, Field(description="CSS font list, or sans, serif, mono, rounded, condensed, display. 'theme' uses the theme's font.")] = None,
+    backdrop: Annotated[str | None, Field(description=_BACKDROP + " Applies to every scene on the project theme. '{}' or 'theme' clears it.")] = None,
+    flow_style: Annotated[str | None, Field(description=_FLOW_STYLE + " Applies to every flow diagram on the project theme. '{}' or 'theme' clears it.")] = None,
     default_voice: Annotated[str | None, Field(description="Voice used when a render or preview does not name one (see demo_list_voices).")] = None,
     fps: Annotated[int | None, Field(description="24, 30, or 60.")] = None,
     transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
@@ -383,6 +409,8 @@ def demo_update_project_settings(
 
     Example (brand colours and voice):
         demo_update_project_settings(project_id="acme-api-3f9a1c", primary_color="#E6007E", accent_color="#00B4E6", default_voice="en-GB-SoniaNeural")
+    Example (new look for the whole video):
+        demo_update_project_settings(project_id="acme-api-3f9a1c", theme="neon-cyber", backdrop='{"style": "aurora", "animated": true}', flow_style='{"edge": {"curve": "elbow", "arrow": true}}')
     """
     try:
         project = _store.load(project_id)
@@ -391,24 +419,44 @@ def demo_update_project_settings(
     data = project.settings.model_dump(mode="json")
     changed: list[str] = []
     if theme is not None:
-        if theme not in THEMES:
-            return fmt_err(f"unknown theme {theme}", "use saas-dark, saas-light, terminal, or minimal")
+        try:
+            resolve_theme(theme)
+        except ValueError as exc:
+            return fmt_err(str(exc), "call demo_list_themes")
         data["theme"] = theme
-        data["brand"] = dict(BRAND_DEFAULTS[theme])
+        data["brand"] = {}
         changed.append("theme")
     for key, value in (("primary", primary_color), ("accent", accent_color), ("text", text_color), ("background", background_color)):
         if value is None:
             continue
         value = value.strip()
-        if not _HEX_COLOR.match(value):
-            return fmt_err(f"{key}_color must be a hex colour such as #E6007E, got {value!r}", "pass #RGB, #RRGGBB, or #RRGGBBAA")
-        data["brand"][key] = value
+        if value.lower() in (_RESET, ""):
+            data["brand"][key] = None
+        elif not _COLOR.match(value):
+            return fmt_err(f"{key}_color must be a colour such as #E6007E, got {value!r}", "pass #RGB, #RRGGBB, #RRGGBBAA, rgb(), rgba(), or 'theme'")
+        else:
+            data["brand"][key] = value
         changed.append(f"{key}_color")
     if font_family is not None:
-        if not font_family.strip() or _UNSAFE_FONT.search(font_family):
+        value = font_family.strip()
+        if value.lower() == _RESET:
+            data["font_family"] = None
+        elif not value or _UNSAFE_FONT.search(value):
             return fmt_err("font_family must be a plain CSS font list", "use names separated by commas, without ; { } < > or backslashes")
-        data["font_family"] = font_family.strip()
+        else:
+            data["font_family"] = value
         changed.append("font_family")
+    for name, raw in (("backdrop", backdrop), ("flow_style", flow_style)):
+        if raw is None:
+            continue
+        if raw.strip().lower() == _RESET:
+            data[name] = None
+        else:
+            try:
+                data[name] = parse_json_object(raw, name) or None
+            except ValueError as exc:
+                return fmt_err(str(exc), "pass a JSON object, for example " + ('{"style": "mesh"}' if name == "backdrop" else '{"edge": {"curve": "elbow"}}'))
+        changed.append(name)
     if default_voice is not None:
         if not default_voice.strip():
             return fmt_err("default_voice must not be empty", "call demo_list_voices to pick one")
@@ -446,11 +494,15 @@ def demo_update_project_settings(
     except Exception as exc:
         return fmt_err(str(exc), "nothing was saved; check the values")
     settings = project.settings
+    brand = settings.brand.model_dump()
+    overrides = ", ".join(f"{key}={value}" for key, value in brand.items() if value) or "none (theme colours)"
     lines = [
         f"changed: {', '.join(changed)}",
         f"theme: {settings.theme}",
-        f"brand: primary={settings.brand.primary} accent={settings.brand.accent} text={settings.brand.text} background={settings.brand.background}",
-        f"font_family: {settings.font_family}",
+        f"brand overrides: {overrides}",
+        f"font_family: {settings.font_family or 'theme default'}",
+        f"backdrop: {json.dumps(settings.backdrop) if settings.backdrop else 'theme default'}",
+        f"flow_style: {json.dumps(settings.flow_style) if settings.flow_style else 'theme default'}",
         f"default_voice: {settings.default_voice}",
         f"fps: {settings.fps}",
         f"transition: {settings.transition.type} {settings.transition.duration_sec}s",
