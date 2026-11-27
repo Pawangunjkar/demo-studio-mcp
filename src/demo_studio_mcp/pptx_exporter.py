@@ -535,7 +535,7 @@ def _build_media_slide(
 
 def _page_text(scene) -> list[str]:
     rows: list[str] = []
-    for name in ("cards", "milestones", "steps", "stats"):
+    for name in ("cards", "milestones", "steps", "stats", "tiles"):
         for item in getattr(scene, name, []) or []:
             label = getattr(item, "title", None) or getattr(item, "value", None)
             detail = getattr(item, "text", None) or getattr(item, "label", None) or getattr(item, "subtitle", None)

@@ -76,6 +76,7 @@ from demo_studio_mcp.subtitles import (
     write_srt,
     write_vtt,
 )
+from demo_studio_mcp.music import builtin_bed, builtin_name
 from demo_studio_mcp.narration import (
     anchor_time,
     apply_pronunciations,
@@ -174,7 +175,14 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         project_id: Annotated[str, Field(description=_PROJECT)],
         voice: Annotated[str | None, Field(description="Voice name. Defaults to the project voice.")] = None,
         tts_provider: Annotated[str | None, Field(description="edge, openai, or elevenlabs.")] = None,
-        bg_music_path: Annotated[str | None, Field(description="Optional music file. It is copied into the project.")] = None,
+        bg_music_path: Annotated[str | None, Field(description=(
+            'Optional music file (copied into the project), or "builtin:ambient" for a generated soft pad. '
+            "Music is ducked under the narration and loudness-normalised with it."
+        ))] = None,
+        music_volume: Annotated[float, Field(description="Music level before ducking, 0.02 to 0.6.", ge=0.02, le=0.6)] = 0.15,
+        music_start_sec: Annotated[float | None, Field(description=(
+            "When the music enters. Omit for auto: just before the end of an opening video clip that plays its own sound, else at 0."
+        ), ge=0)] = None,
         burn_subtitles: Annotated[bool, Field(description="Burn captions into the picture. Default false. The SRT file is always written.")] = False,
         caption_style: Annotated[str | None, Field(description="lower_third or word_highlight.")] = None,
         transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
@@ -207,10 +215,13 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         music = None
         if bg_music_path:
             try:
-                music = store.copy_asset(bg_music_path, project)
-                store.save(project)
+                if builtin_name(bg_music_path):
+                    music = bg_music_path.strip().lower()
+                else:
+                    music = store.copy_asset(bg_music_path, project)
+                    store.save(project)
             except Exception as exc:
-                return fmt_err(str(exc), "check bg_music_path")
+                return fmt_err(str(exc), 'check bg_music_path (a music file or "builtin:ambient")')
         options = dict(
             voice=voice,
             tts_provider=(tts_provider or "edge"),
@@ -218,6 +229,8 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             caption_style=caption_style or "lower_third",
             transition_type=transition_type,
             bg_music_path=music,
+            music_volume=music_volume,
+            music_start_sec=music_start_sec,
             write_vtt=write_vtt,
             overwrite=overwrite,
             draft=draft,
@@ -907,6 +920,14 @@ def _remove_tree(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def _music_auto_start(project: Project, gap: float) -> float:
+    """Music waits for an opening clip that plays its own sound, entering just before the transition out of it."""
+    first = project.scenes[0] if project.scenes else None
+    if first is not None and first.type == "video_clip" and not first.mute_original_audio:
+        return max(0.0, (first.duration_sec or 0) - gap - 0.3)
+    return 0.0
+
+
 def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) -> dict:
     settings = project.settings
     transition = job.transition_type or settings.transition.type
@@ -958,9 +979,17 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
             run_ffmpeg(cmd, log, max(90, total * 4 + 60))
         mastered = work / f"{slug}-{render_id}-audio.mp4"
         if job.bg_music_path:
-            music = Path(project.folder) / job.bg_music_path
+            bed = builtin_name(job.bg_music_path)
+            if bed:
+                music = builtin_bed(bed, total, Path(project.folder) / "scenes" / "_music")
+            else:
+                music = Path(project.folder) / job.bg_music_path
+            start = job.music_start_sec if job.music_start_sec is not None else _music_auto_start(project, gap)
             script = work / "duck.txt"
-            script.write_text(build_duck_script(total), encoding="utf-8")
+            script.write_text(
+                build_duck_script(total, start, job.music_volume, job.music_fade_in_sec, job.music_fade_out_sec),
+                encoding="utf-8",
+            )
             cmd = [
                 ffmpeg, "-y", "-i", str(joined), "-i", str(music),
                 "-filter_complex_script", str(script),
@@ -1115,7 +1144,7 @@ def scene_anchors(scene) -> list:
                 if name not in ("word_timings",):
                     walk(getattr(value, name))
 
-    if scene.type in ("hero", "demo_split", "story", "timeline", "process_kpi", "multi_clip"):
+    if scene.type in (*PAGE_TYPES, "multi_clip"):
         walk(scene)
     return found
 

@@ -12,6 +12,7 @@ import difflib
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -70,14 +71,15 @@ def sheet_times(timeline: dict[str, Any] | None, duration: float, count: int) ->
 def build_contact_sheet(mp4: Path, picks: list[tuple[float, str]], columns: int, thumb_width: int, target: Path) -> Path:
     from PIL import Image, ImageDraw, ImageFont
 
-    frames_dir = target.with_name(target.stem + "-frames")
-    frames_dir.mkdir(parents=True, exist_ok=True)
     thumbs = []
-    for index, (stamp, label) in enumerate(picks):
-        png = frames_dir / f"f{index:03d}.png"
-        cmd = [require_ffmpeg(), "-y", "-ss", f"{stamp:.3f}", "-i", str(mp4), "-frames:v", "1", "-vf", f"scale={thumb_width}:-2", str(png)]
-        run_ffmpeg(cmd, frames_dir / "sheet.log", 60)
-        thumbs.append((Image.open(png).convert("RGB"), stamp, label))
+    with tempfile.TemporaryDirectory(prefix="ds-sheet-") as scratch:
+        frames_dir = Path(scratch)
+        for index, (stamp, label) in enumerate(picks):
+            png = frames_dir / f"f{index:03d}.png"
+            cmd = [require_ffmpeg(), "-y", "-ss", f"{stamp:.3f}", "-i", str(mp4), "-frames:v", "1", "-vf", f"scale={thumb_width}:-2", str(png)]
+            run_ffmpeg(cmd, frames_dir / "sheet.log", 60)
+            with Image.open(png) as frame:
+                thumbs.append((frame.convert("RGB"), stamp, label))
     if not thumbs:
         raise RuntimeError("no frames to place on the sheet")
     width, height = thumbs[0][0].size

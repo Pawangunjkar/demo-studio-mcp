@@ -91,6 +91,16 @@ PROCESS = {
     "footnote": "ESTIMATE",
     "narration_lines": ["We built it for speed.", "One week per API."],
 }
+TILES = {
+    "type": "tiles", "title": "Why it matters", "subtitle": "Value for our customers",
+    "tiles": [
+        {"title": "Instant answers, 24×7", "text": "Accurate, in plain language, any time of day", "icon": "bolt", "color": "accent"},
+        {"title": "Fewer billing calls", "text": "Care teams focus on the complex cases", "icon": "headset", "color": "primary"},
+        {"title": "More of the right offers", "text": "Every sales chat ends with a best-fit plan", "icon": "shop", "color": "warning"},
+        {"title": "Low risk", "text": "No change to the Classic core", "icon": "lock", "color": "success"},
+    ],
+    "narration_lines": ["Why does this matter?", "Instant answers.", "Fewer calls.", "The right offer.", "And low risk."],
+}
 HERO = {
     "type": "hero", "title": "AI Agents", "title_line2": "for CES Classic", "kicker": "AMDOCS", "subtitle": "Connected to Classic",
     "chips": [{"text": "Billing Care", "color": "primary"}], "badge": {"text": "NO CHANGE TO THE CORE", "icon": "lock", "color": "success"},
@@ -175,9 +185,32 @@ class NarrationClockTests(unittest.TestCase):
 
 class SlideModelTests(unittest.TestCase):
     def test_every_template_parses(self):
-        for spec in (STORY, TIMELINE, PROCESS, HERO):
+        for spec in (STORY, TIMELINE, PROCESS, HERO, TILES):
             scene = parse_scene({"scene_id": "scn_test0001", **spec})
             self.assertEqual(scene.type, spec["type"])
+
+    def test_focus_is_only_for_demo_split(self):
+        segment = {"start_sec": 0, "end_sec": 2, "focus": {"box": {"x": 10, "y": 10, "w": 100, "h": 40}}}
+        scene = parse_scene({"scene_id": "scn_test0004", "type": "demo_split", "title": "Demo", "video_path": "a.mp4", "segments": [segment]})
+        self.assertEqual(scene.segments[0].focus.at_frac, 0.5)
+        with self.assertRaises(ValidationError):
+            parse_scene({"scene_id": "scn_test0005", "type": "multi_clip", "title": "Clips", "video_path": "a.mp4", "segments": [segment]})
+        with self.assertRaises(ValidationError):
+            parse_scene({"scene_id": "scn_test0006", **TILES, "tiles": TILES["tiles"][:1]})
+
+    def test_focus_box_fits_with_margin_and_stays_in_frame(self):
+        from demo_studio_mcp.models import PixelRect
+        from demo_studio_mcp.slides import focus_box
+
+        geo = focus_box((0, 0, 640, 360), PixelRect(x=100, y=100, w=200, h=50), 640, 360, 1.55)
+        self.assertEqual(geo["box"], [100, 100, 300, 150])
+        zx, zy, zw, zh = geo["zoom"]
+        self.assertAlmostEqual(zw, 640 / 1.55, places=2, msg="zoom is capped at zoom_max")
+        self.assertAlmostEqual(zx, 0.0, places=2, msg="the view is clamped inside the frame")
+        self.assertAlmostEqual(zy, 125 - zh / 2, places=2)
+        cropped = focus_box((100, 50, 320, 180), PixelRect(x=100, y=50, w=320, h=180), 640, 360, 3.0)
+        self.assertEqual(cropped["box"], [0, 0, 640, 360], "the box follows the segment crop")
+        self.assertEqual(cropped["zoom"], [0.0, 0.0, 640.0, 360.0], "a box filling the frame does not zoom")
 
     def test_story_links_must_name_cards(self):
         bad = {**STORY, "links": [{"id": "l1", "from": "cust", "to": "nobody"}]}
@@ -203,7 +236,7 @@ class SlideRenderTests(unittest.TestCase):
     def test_templates_render_with_header_and_data(self):
         project_id = _project("Templates")
         server.demo_update_project_settings(project_id=project_id, kicker="ACME  ·  TOUR")
-        for spec in (STORY, TIMELINE, PROCESS, HERO):
+        for spec in (STORY, TIMELINE, PROCESS, HERO, TILES):
             text, _path, duration, _project_obj = self._html(project_id, spec)
             self.assertIn("const DATA", text, spec["type"])
             self.assertIn(spec["title"], text)
@@ -214,12 +247,61 @@ class SlideRenderTests(unittest.TestCase):
     @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
     def test_slides_capture_without_layout_problems(self):
         project_id = _project("Capture")
-        for spec in (STORY, TIMELINE, PROCESS):
+        for spec in (STORY, TIMELINE, PROCESS, TILES):
             _text, html, duration, project = self._html(project_id, spec)
             png = Path(project.folder) / f"{spec['type']}.png"
             issues = capture_html_png(html, png, 1280, 720, duration * 0.9)
             self.assertTrue(png.is_file())
             self.assertEqual(issues, [], f"{spec['type']}: {issues}")
+
+    def test_tiles_light_one_at_a_time_after_the_intro_line(self):
+        project = _STORE.load(_project("Tiles"))
+        scene = parse_scene({"scene_id": _STORE.new_scene_id(), **TILES})
+        scene.line_starts, scene.line_durations = [0.8, 2.6, 4.4, 6.2, 8.0], [1.4] * 5
+        from demo_studio_mcp.slides import tiles_data
+
+        data = tiles_data(project, scene, 10.0)["tiles"]
+        self.assertEqual([tile["t"] for tile in data], [2.45, 4.25, 6.05, 7.85], "tile k lights on line k+1")
+        self.assertEqual(data[0]["off"], data[1]["t"])
+        self.assertEqual(data[-1]["off"], 11.0, "the last tile stays lit")
+        self.assertEqual({tile["x"] for tile in data}, {120, 1000}, "four tiles make a 2 x 2 grid")
+        self.assertEqual(data[2]["icon"], "cart", "icon aliases resolve")
+
+    def test_demo_split_focus_retimes_freezes_and_extracts_the_still(self):
+        project_id = _project("Focus")
+        source = _video(Path(_TMP) / "focus.mp4", seconds=6)
+        added = server.demo_add_demo_split_scene(
+            project_id=project_id, title="Focus demo", video_path=str(source),
+            segments=json.dumps([
+                {"start_sec": 0, "end_sec": 2},
+                {"start_sec": 2, "end_sec": 5, "focus": {"box": {"x": 100, "y": 80, "w": 200, "h": 60}, "at_frac": 0.5}},
+            ]),
+            cards=json.dumps([{"title": "Ask", "color": "accent"}, {"title": "Answer", "color": "success"}]),
+            extra=json.dumps({"requested_duration_sec": 8}),
+        )
+        self.assertTrue(added.startswith("✅"), added)
+        project = _STORE.load(project_id)
+        scene = project.scenes[0]
+        duration = render_tools.plan_duration(project, scene)
+        from demo_studio_mcp.slides import _segment_plan, demo_split_data
+
+        data = demo_split_data(project, scene, duration)
+        out = data["geo"]["video_out"]
+        plan = _segment_plan(project, scene, data["segments"], duration, out["w"], out["h"])
+        self.assertNotIn("play", plan[0])
+        self.assertAlmostEqual(plan[1]["play"], 0.5 * (duration - plan[1]["at"]), places=2, msg="footage fills the first half of its slot")
+        focus = data["focus"][0]
+        self.assertEqual(focus["segment"], 1)
+        self.assertAlmostEqual(focus["t"], plan[1]["at"] + plan[1]["play"], places=2, msg="the page freezes when the footage ends")
+        self.assertEqual(focus["color"], data["cards"][1]["color"], "the highlight takes the card colour")
+        folder = Path(project.folder) / "scenes" / scene.scene_id
+        scene_underlay(project, scene, duration, folder)
+        still = folder / focus["src"]
+        self.assertTrue(still.is_file(), "the frozen frame is cut from the underlay")
+        if chromium_executable():
+            html = render_slide_html(project, scene, duration, folder, transparent=True, has_video=True)
+            issues = capture_html_png(html, folder / "zoomed.png", 1280, 720, focus["t"] + focus["zs"] + 0.6)
+            self.assertEqual(issues, [])
 
     def test_multi_clip_underlay_has_the_scene_length(self):
         project_id = _project("Underlay")
@@ -376,8 +458,45 @@ class ReviewTests(unittest.TestCase):
         sheet = server.demo_contact_sheet(project_id=project_id, frames=4, columns=2, thumb_width=240)
         self.assertTrue(sheet.startswith("✅"), sheet)
         self.assertTrue(mp4.with_name("review-sheet.png").is_file())
+        self.assertEqual(sorted(path.name for path in out.iterdir()), ["review-sheet.png", "review.mp4"], "frame grabs are not left in out/")
         verify = server.demo_verify_render(project_id=project_id)
         self.assertIn("no timeline.json", verify)
+
+
+class MusicBedTests(unittest.TestCase):
+    def test_builtin_names(self):
+        from demo_studio_mcp.music import builtin_name
+
+        self.assertEqual(builtin_name("builtin:Ambient"), "ambient")
+        self.assertIsNone(builtin_name("C:/music/bed.mp3"))
+        with self.assertRaises(ValueError):
+            builtin_name("builtin:polka")
+
+    def test_duck_script_starts_late_and_fades(self):
+        from demo_studio_mcp.ffmpeg_composer import build_duck_script
+
+        graph = build_duck_script(60.0, start_sec=9.0, volume=0.2, fade_in_sec=2.5, fade_out_sec=3.0)
+        self.assertIn("atrim=0:51.000,volume=0.2,afade=t=in:st=0:d=2.500,afade=t=out:st=47.500:d=3.000,adelay=delays=9000:all=1", graph)
+        self.assertNotIn("afade", build_duck_script(60.0), "plain music keeps the old chain")
+
+    def test_auto_start_waits_for_an_opening_clip_with_sound(self):
+        project = _STORE.load(_project("Music"))
+        clip = parse_scene({"scene_id": "scn_music001", "type": "video_clip", "title": "Intro", "video_path": "a.mp4", "mute_original_audio": False})
+        clip.duration_sec = 9.7
+        project.scenes = [clip]
+        self.assertAlmostEqual(render_tools._music_auto_start(project, 0.5), 8.9, places=3)
+        clip.mute_original_audio = True
+        self.assertEqual(render_tools._music_auto_start(project, 0.5), 0.0)
+
+    def test_ambient_bed_is_generated_once(self):
+        from demo_studio_mcp.binaries import probe_media
+        from demo_studio_mcp.music import builtin_bed
+
+        cache = Path(_TMP) / "music"
+        bed = builtin_bed("ambient", 4.0, cache)
+        info = probe_media(bed)
+        self.assertAlmostEqual(info["duration"], 10.0, delta=0.1, msg="lengths round up to 10 s for reuse")
+        self.assertEqual(builtin_bed("ambient", 9.0, cache), bed, "cached")
 
 
 if __name__ == "__main__":

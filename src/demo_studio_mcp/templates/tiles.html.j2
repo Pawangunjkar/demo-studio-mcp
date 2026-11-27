@@ -1,0 +1,40 @@
+{% extends "_slide_base.html.j2" %}
+{% block style %}
+  .tl .bar { opacity: 0; }
+  .tl .in { position: absolute; inset: 0; }
+  .tl .tile { position: absolute; left: 52px; width: 110px; height: 110px; }
+  .tl .txt { position: absolute; left: 200px; right: 36px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+  .tl .t { font-size: 42px; line-height: 1.15; white-space: nowrap; }
+  .tl .x { font-size: 26px; font-weight: 500; line-height: 1.3; color: var(--muted); max-height: 2.6em; overflow: hidden; }
+{% endblock %}
+{% block stage %}
+  {% for c in d.tiles %}
+  <div class="card tl" id="tl{{ loop.index0 }}" data-name="{{ c.title }}"
+       style="left: {{ c.x }}px; top: {{ c.y }}px; width: {{ c.w }}px; height: {{ c.h }}px; --c: {{ c.color }}; opacity: 0">
+    <div class="glow"></div>
+    <div class="bar"></div>
+    <div class="in" id="ti{{ loop.index0 }}">
+      <div class="tile" style="top: {{ (c.h - 110) / 2 }}px"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>
+      <div class="txt">
+        <div class="t hf fit" data-maxw="{{ c.w - 236 }}">{{ c.title }}</div>
+        {% if c.text %}<div class="x">{{ c.text }}</div>{% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+{% endblock %}
+{% block script %}
+    UPDATERS.push((t) => {
+      DATA.tiles.forEach((c, i) => {
+        const el = $("#tl" + i);
+        const shown = prog(t, c.in, 0.6);
+        const lit = prog(t, c.t, 0.5);
+        const glow = t < c.off ? lit : 1 - prog(t, c.off, 0.4);
+        el.style.opacity = (shown * lerp(0.8, 1, lit)).toFixed(3);
+        el.style.transform = "translateY(" + (26 * (1 - shown)).toFixed(2) + "px)";
+        $(".glow", el).style.opacity = glow.toFixed(3);
+        $(".bar", el).style.opacity = glow.toFixed(3);
+        $("#ti" + i).style.opacity = lerp(0.32, 1, lit).toFixed(3);
+      });
+    });
+{% endblock %}

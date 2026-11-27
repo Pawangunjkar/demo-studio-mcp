@@ -132,7 +132,7 @@
       if (window.__backdropAt) window.__backdropAt(t);
       requestAnimationFrame(() => { window.__ready = true; });
     };
-    document.fonts.ready.then(() => {
+    Promise.all([document.fonts.ready, ...$$("#stage img").map((img) => img.decode().catch(() => null))]).then(() => {
       fitAll();
       if (window.__setup) window.__setup();
       render(0);

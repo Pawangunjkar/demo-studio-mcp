@@ -64,7 +64,7 @@ mcp = MCPServer(
         "with the demo_add_* tools, preview with demo_preview_frame, then call demo_render_project "
         "and poll demo_get_render_status. All tools take project_id; ids come from demo_list_projects. "
         "Slide templates: demo_add_hero_scene, demo_add_demo_split_scene (app window with live video), "
-        "demo_add_story_scene, demo_add_timeline_scene, demo_add_process_kpi_scene, demo_add_multi_clip_scene. "
+        "demo_add_story_scene, demo_add_timeline_scene, demo_add_process_kpi_scene, demo_add_tiles_scene, demo_add_multi_clip_scene. "
         "Use narration_mode='lines' with {sentence, frac} anchors to sync animation to speech, render with draft=true "
         "first, then check the result with demo_contact_sheet and demo_verify_render."
     ),
@@ -118,6 +118,7 @@ demo_add_demo_split_scene = _slide_tools.demo_add_demo_split_scene
 demo_add_story_scene = _slide_tools.demo_add_story_scene
 demo_add_timeline_scene = _slide_tools.demo_add_timeline_scene
 demo_add_process_kpi_scene = _slide_tools.demo_add_process_kpi_scene
+demo_add_tiles_scene = _slide_tools.demo_add_tiles_scene
 demo_add_multi_clip_scene = _slide_tools.demo_add_multi_clip_scene
 demo_add_scene = _slide_tools.demo_add_scene
 demo_duplicate_scene = _slide_tools.demo_duplicate_scene

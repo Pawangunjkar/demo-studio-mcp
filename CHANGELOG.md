@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `demo_render_project(draft=true)`: half-resolution, 15 fps check render (`...-draft.mp4`); synthesized narration is kept for the full render.
 - Layout checks: `demo_preview_frame` reports overflowing text, overlapping cards, text under 15 px on the 1920 stage, and text leaving the frame on slide scenes.
 - Video clips: `original_audio_volume` and `audio_fade_out_sec` for a kept original soundtrack (e.g. a music intro).
+- **Focus zoom in demo_split segments.** `focus: {"box", "at_frac", "zoom_max", "zoom_sec", "color"}` plays the segment in the first `at_frac` of its slot, freezes on the last frame (cut from the underlay, so the page zooms identical pixels), zooms into the box with a 10% margin, and fades in a glowing outline in the card's colour.
+- **`demo_add_tiles_scene`**: a value slide of 2-6 icon tiles that light up one at a time with the narration, the others dimmed.
+- **Built-in music bed**: `bg_music_path="builtin:ambient"` synthesises a soft chord pad with ffmpeg (cached per length, no file or extra package). `demo_render_project` takes `music_volume` and `music_start_sec`; music now fades in (2.5 s) and out (3 s), and by default waits for an opening video clip that plays its own sound.
+- Slide pages wait for their images to decode before the first frame is captured.
 - **Theme engine.** 25 built-in themes (the original four keep their exact colours), plus generated themes from any colour (`gen-<rrggbb>[-dark|-light][-harmony][-backdrop]`) or mood (`mood-calm`, `mood-technical`, …) with WCAG contrast nudging, and custom JSON themes saved under `DEMO_STUDIO_HOME/themes` or shared through `DEMO_STUDIO_THEMES_DIR`. Unknown names suggest the closest match.
 - Theme tools: `demo_list_themes`, `demo_create_theme` (start from a theme, colour, or mood and override palette, backdrop, node/edge/packet style, fonts, title layout, corner radius), `demo_preview_theme` (1280×720 PNG on a title, summary, or flow sample), and `demo_delete_theme` (dry run unless confirmed). New `design_theme` prompt.
 - **Animated backdrops.** 13 deterministic canvas styles (`solid`, `gradient`, `radial`, `mesh`, `aurora`, `grid`, `dots`, `blueprint`, `waves`, `particles`, `bokeh`, `noise`, `stripes`) with vignette and grain, set per theme, per project (`backdrop`), or per scene.
@@ -53,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `background_path` / `background_dim` on title, summary, and flow scenes: an image (CSS cover) or a looping video (composited under a transparent capture), dimmed toward the theme background.
 - `badge_case` (`auto`, `upper`, `as_typed`) on title and summary scenes.
 - Node subtitles in flow diagrams are larger and scaled with the labels so they stay at least 2% of the frame height on screen.
+
+### Changed
+
+- `demo_contact_sheet` grabs its frames in a temporary folder instead of leaving a `<name>-sheet-frames` folder in `out/`.
 
 ### Performance
 

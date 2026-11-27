@@ -516,11 +516,24 @@ class SlideHeader(BaseModel):
     requested_duration_sec: float | None = Field(default=None, gt=0, le=600)
 
 
+class ClipFocus(BaseModel):
+    """Freeze the segment at at_frac of its time on screen, zoom into box (source pixels), and outline it."""
+
+    model_config = {"extra": "forbid"}
+
+    box: PixelRect
+    at_frac: float = Field(default=0.5, ge=0.1, le=0.95)
+    zoom_max: float = Field(default=1.55, ge=1.0, le=3.0)
+    zoom_sec: float = Field(default=0.9, ge=0.2, le=3.0)
+    color: ColorRef | None = None
+
+
 class ClipSegment(BaseModel):
     """A piece of source video. crop is in source pixels and is grown to the window's aspect ratio.
 
     at sets when the segment starts on screen (default: the start of narration line k for segment k, 0.3 s early).
     The segment is retimed to fill the time until the next segment starts (fit=true), or plays at 1x and holds.
+    With focus, the footage is retimed to end at focus.at_frac of that time, then the last frame zooms into the box.
     """
 
     model_config = {"extra": "forbid"}
@@ -531,6 +544,7 @@ class ClipSegment(BaseModel):
     video_path: str | None = None
     at: StepAt | None = None
     fit: bool = True
+    focus: ClipFocus | None = None
 
     @model_validator(mode="after")
     def ordered(self) -> "ClipSegment":
@@ -569,6 +583,7 @@ class KeyCard(BaseModel):
     title: str = Field(min_length=1, max_length=60)
     text: str | None = Field(default=None, max_length=90)
     value: str | None = Field(default=None, max_length=40)
+    value_color: ColorRef | None = None
     icon: str = "spark"
     color: ColorRef | None = None
     at: StepAt | None = None
@@ -601,6 +616,12 @@ class MultiClipScene(SceneBase):
     segments: list[ClipSegment] = Field(min_length=1, max_length=20)
     crossfade_sec: float = Field(default=0.35, ge=0, le=1.5)
     requested_duration_sec: float | None = Field(default=None, gt=0, le=600)
+
+    @model_validator(mode="after")
+    def no_focus(self) -> "MultiClipScene":
+        if any(segment.focus for segment in self.segments):
+            raise ValueError("segment focus is only available in demo_split scenes")
+        return self
 
 
 class StoryItem(BaseModel):
@@ -810,13 +831,40 @@ class ProcessKpiScene(SceneBase, SlideHeader):
         return self
 
 
-SLIDE_TYPES = ("demo_split", "story", "timeline", "process_kpi")
+class Tile(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=48)
+    text: str | None = Field(default=None, max_length=90)
+    icon: str = "spark"
+    color: ColorRef | None = None
+    at: StepAt | None = None
+
+
+class TilesScene(SceneBase, SlideHeader):
+    """A grid of 2 to 6 icon tiles; each lights up (glow and top bar) on its narration line, the rest stay dimmed.
+
+    By default the last len(tiles) lines light the tiles in order, so earlier lines can introduce the slide.
+    """
+
+    type: Literal["tiles"] = "tiles"
+    tiles: list[Tile] = Field(min_length=2, max_length=6)
+    columns: int | None = Field(default=None, ge=1, le=3)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_backdrop(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        return self
+
+
+SLIDE_TYPES = ("demo_split", "story", "timeline", "process_kpi", "tiles")
 PAGE_TYPES = ("hero", *SLIDE_TYPES)
 
 Scene = Annotated[
     Union[
         TitleScene, SummaryScene, FlowScene, ScreenshotScene, VideoClipScene, WebRecordingScene,
-        HeroScene, DemoSplitScene, MultiClipScene, StoryScene, TimelineScene, ProcessKpiScene,
+        HeroScene, DemoSplitScene, MultiClipScene, StoryScene, TimelineScene, ProcessKpiScene, TilesScene,
     ],
     Field(discriminator="type"),
 ]
@@ -861,6 +909,10 @@ class RenderJob(BaseModel):
     caption_style: Literal["lower_third", "word_highlight"] = "lower_third"
     transition_type: Literal["fade", "wipeleft", "slideup", "none"] | None = None
     bg_music_path: str | None = None
+    music_volume: float = 0.15
+    music_start_sec: float | None = None
+    music_fade_in_sec: float = 2.5
+    music_fade_out_sec: float = 3.0
     write_vtt: bool = False
     overwrite: bool = False
     draft: bool = False
@@ -889,6 +941,7 @@ def parse_scene(data: dict[str, Any]) -> Scene:
         "story": StoryScene,
         "timeline": TimelineScene,
         "process_kpi": ProcessKpiScene,
+        "tiles": TilesScene,
     }.get(scene_type)
     if model is None:
         raise ValueError(f"unknown scene type {scene_type!r}")

@@ -128,6 +128,7 @@ class StdioTests(unittest.TestCase):
             "demo_add_story_scene",
             "demo_add_timeline_scene",
             "demo_add_process_kpi_scene",
+            "demo_add_tiles_scene",
             "demo_add_multi_clip_scene",
             "demo_add_scene",
             "demo_duplicate_scene",

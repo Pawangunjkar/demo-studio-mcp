@@ -1,5 +1,5 @@
 """
-Slide scenes: hero, demo_split, story, timeline, process_kpi, and multi_clip.
+Slide scenes: hero, demo_split, story, timeline, process_kpi, tiles, and multi_clip.
 
 Author: Pawan Gunjkar (pawangunjkar@gmail.com)
 
@@ -54,6 +54,7 @@ def unknown_icons(scene) -> list[str]:
         names.append(getattr(card, "icon", None))
         names += [item.icon for item in getattr(card, "items", []) or []]
     names += [step.icon for step in getattr(scene, "steps", []) or [] if hasattr(step, "icon")]
+    names += [tile.icon for tile in getattr(scene, "tiles", []) or []]
     names += [chip.icon for chip in getattr(scene, "chips", []) or []]
     badge = getattr(scene, "badge", None)
     if badge is not None:
@@ -249,6 +250,7 @@ def demo_split_data(project: Project, scene, duration: float) -> dict[str, Any]:
                 "title": card.title,
                 "text": card.text or "",
                 "value": card.value or "",
+                "value_color": css_color(card.value_color, "") if card.value_color else "",
                 "icon": icon_name(card.icon),
                 "color": css_color(card.color, CYCLE[index % len(CYCLE)]),
                 "t": clock.at(card.at, round(default, 3)),
@@ -266,7 +268,101 @@ def demo_split_data(project: Project, scene, duration: float) -> dict[str, Any]:
         "hole": {"x": out["x"], "y": out["y"], "w": out["w"], "h": out["h"], "r": [0, 0, radius, radius]},
         "reveal": [0.95, 0.4],
         "segments": seg_starts,
+        "focus": focus_data(project, scene, seg_starts, duration, out, k, cards),
+        "crossfade": scene.crossfade_sec if len(scene.segments) > 1 else 0.0,
     }
+
+
+def _segment_region(project: Project, scene, segment, out_w: int, out_h: int) -> tuple[float, float, float, float]:
+    """Source rectangle (x, y, w, h) that ends up filling the video area, as the underlay crops and covers it."""
+    source = Path(project.folder) / (segment.video_path or scene.video_path)
+    info = probe_media(source) if source.is_file() else {}
+    size = (info["width"], info["height"]) if info.get("width") and info.get("height") else None
+    if segment.crop is not None and size:
+        w, h, x, y = (float(value) for value in zoom_crop_box(segment.crop.model_dump(), out_w, out_h, size))
+        return x, y, w, h
+    if segment.crop is not None:
+        crop = segment.crop
+        return float(crop.x), float(crop.y), float(crop.w), float(crop.h)
+    if size:
+        return 0.0, 0.0, float(size[0]), float(size[1])
+    return 0.0, 0.0, float(out_w), float(out_h)
+
+
+def focus_box(region: tuple[float, float, float, float], box, out_w: int, out_h: int, zoom_max: float) -> dict[str, list[float]]:
+    """The focus box and the zoomed view, in video-area pixels. The zoom fits the box with 10% margin, up to zoom_max."""
+    rx, ry, rw, rh = region
+    scale = max(out_w / rw, out_h / rh)
+    ox, oy = (rw * scale - out_w) / 2, (rh * scale - out_h) / 2
+    x0, y0 = (box.x - rx) * scale - ox, (box.y - ry) * scale - oy
+    x1, y1 = x0 + box.w * scale, y0 + box.h * scale
+    bw, bh = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    zoom = max(1.0, min(0.9 * out_w / bw, 0.9 * out_h / bh, zoom_max))
+    zw, zh = out_w / zoom, out_h / zoom
+    cx = min(max((x0 + x1) / 2, zw / 2), out_w - zw / 2)
+    cy = min(max((y0 + y1) / 2, zh / 2), out_h - zh / 2)
+    return {"box": [x0, y0, x1, y1], "zoom": [cx - zw / 2, cy - zh / 2, zw, zh]}
+
+
+def focus_data(project: Project, scene, seg_starts: list[float], duration: float, out: dict, k: float, cards: list) -> list[dict[str, Any]]:
+    """Freeze, zoom and highlight per focused segment, in design px, with the still frame's file name."""
+    rows = []
+    for index, segment in enumerate(scene.segments):
+        focus = segment.focus
+        if focus is None or index >= len(seg_starts):
+            continue
+        start = seg_starts[index]
+        end = seg_starts[index + 1] if index + 1 < len(seg_starts) else duration + 1
+        freeze = round(start + focus.at_frac * (min(end, duration) - start), 3)
+        geo = focus_box(_segment_region(project, scene, segment, out["w"], out["h"]), focus.box, out["w"], out["h"], focus.zoom_max)
+        fallback = cards[index]["color"] if index < len(cards) else css_color(None, CYCLE[index % len(CYCLE)])
+        key = json.dumps([segment.model_dump(mode="json"), freeze, out, round(duration, 3)], sort_keys=True)
+        rows.append(
+            {
+                "segment": index,
+                "t": freeze,
+                "end": round(end, 3),
+                "zs": focus.zoom_sec,
+                "box": [round(value / k, 2) for value in geo["box"]],
+                "zoom": [round(value / k, 2) for value in geo["zoom"]],
+                "color": css_color(focus.color, "") if focus.color else fallback,
+                "src": f"focus-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]}.png",
+            }
+        )
+    return rows
+
+
+def tiles_data(project: Project, scene, duration: float) -> dict[str, Any]:
+    clock = Clock(project, scene, duration)
+    _k, design_h = design_size(project)
+    count = len(scene.tiles)
+    columns = scene.columns or (2 if count in (2, 4) else 3)
+    rows = math.ceil(count / columns)
+    gap_x, gap_y = 80, 50
+    width = (1680 - (columns - 1) * gap_x) / columns
+    height = min(270, (design_h - 402 - (rows - 1) * gap_y) / rows)
+    top = round((design_h - (rows * height + (rows - 1) * gap_y)) / 2 + 17)
+    skip = max(0, clock.lines - count)
+    tiles = []
+    for index, tile in enumerate(scene.tiles):
+        line = min(index + skip, clock.last())
+        tiles.append(
+            {
+                "title": tile.title,
+                "text": tile.text or "",
+                "icon": icon_name(tile.icon),
+                "color": css_color(tile.color, ("accent", "primary", "warning", "success", "secondary", "danger")[index % 6]),
+                "x": round(120 + (index % columns) * (width + gap_x)),
+                "y": round(top + (index // columns) * (height + gap_y)),
+                "w": round(width),
+                "h": round(height),
+                "in": round(0.35 + 0.18 * index, 3),
+                "t": clock.at(tile.at, round(max(0.4, clock.line(line, offset=-0.15)), 3)),
+            }
+        )
+    for index, tile in enumerate(tiles):
+        tile["off"] = tiles[index + 1]["t"] if index + 1 < len(tiles) else duration + 1
+    return {"tiles": tiles}
 
 
 def story_data(project: Project, scene, duration: float) -> dict[str, Any]:
@@ -588,18 +684,19 @@ def _segment_plan(project: Project, scene, starts: list[float], duration: float,
         crop = None
         if segment.crop is not None:
             crop = zoom_crop_box(segment.crop.model_dump(), width, height, size)
-        plan.append(
-            {
-                "source": source,
-                "stamp": _source_stamp(source),
-                "start": segment.start_sec,
-                "length": round(length, 3),
-                "slot": round(slot, 3),
-                "fit": segment.fit,
-                "crop": crop,
-                "at": starts[index],
-            }
-        )
+        part = {
+            "source": source,
+            "stamp": _source_stamp(source),
+            "start": segment.start_sec,
+            "length": round(length, 3),
+            "slot": round(slot, 3),
+            "fit": segment.fit,
+            "crop": crop,
+            "at": starts[index],
+        }
+        if segment.focus is not None:
+            part["play"] = round(max(0.1, segment.focus.at_frac * (min(slot_end, duration) - starts[index])), 3)
+        plan.append(part)
     return plan
 
 
@@ -607,7 +704,10 @@ def build_segments_graph(plan: list[dict[str, Any]], width: int, height: int, fp
     """Filter graph turning segment inputs (one -ss/-t input each) into [seg]: cropped, retimed, crossfaded."""
     lines = []
     for index, part in enumerate(plan):
-        factor = part["slot"] / part["length"] if part["fit"] else 1.0
+        if "play" in part:
+            factor = part["play"] / part["length"]
+        else:
+            factor = part["slot"] / part["length"] if part["fit"] else 1.0
         chain = f"[{first_input + index}:v]trim=duration={part['length']:.3f},setpts=PTS-STARTPTS,setpts=PTS*{factor:.5f},fps={fps}"
         if part["crop"]:
             w, h, x, y = part["crop"]
@@ -651,6 +751,16 @@ def _encode_underlay(inputs: list[str], graph: str, target: Path, duration: floa
     return target
 
 
+def _focus_still(underlay: Path, target: Path, freeze: float, out: dict, fps: int) -> None:
+    """The frozen frame of a focused segment, cut from the underlay so the page's zoom starts on identical pixels."""
+    if target.is_file() and target.stat().st_size > 0:
+        return
+    stamp = freeze + 1.5 / fps
+    cmd = [require_ffmpeg(), "-y", "-ss", f"{stamp:.3f}", "-i", str(underlay), "-frames:v", "1",
+           "-vf", f"crop={out['w']}:{out['h']}:{out['x']}:{out['y']}", str(target)]
+    run_ffmpeg(cmd, target.with_name("underlay.log"), 60)
+
+
 def _underlay_path(folder: Path, key: dict[str, Any]) -> Path:
     digest = hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
     return folder / f"underlay-{digest}.mp4"
@@ -667,14 +777,16 @@ def scene_underlay(project: Project, scene, duration: float, folder: Path) -> Pa
         crossfade = scene.crossfade_sec if len(plan) > 1 else 0.0
         key = {"kind": "split", "plan": plan, "out": out, "size": [width, height, fps], "d": duration, "x": crossfade}
         target = _underlay_path(folder, key)
-        if target.is_file() and target.stat().st_size > 0:
-            return target
-        graph = build_segments_graph(plan, out["w"], out["h"], fps, crossfade)
-        graph += (
-            f";\ncolor=c=black:s={width}x{height}:r={fps}:d={duration + 1:.3f}[base];\n"
-            f"[base][seg]overlay={out['x']}:{out['y']}:eof_action=repeat,trim=duration={duration:.3f},format=yuv420p[vout]"
-        )
-        return _encode_underlay(_segment_inputs(plan), graph, target, duration, fps)
+        if not (target.is_file() and target.stat().st_size > 0):
+            graph = build_segments_graph(plan, out["w"], out["h"], fps, crossfade)
+            graph += (
+                f";\ncolor=c=black:s={width}x{height}:r={fps}:d={duration + 1:.3f}[base];\n"
+                f"[base][seg]overlay={out['x']}:{out['y']}:eof_action=repeat,trim=duration={duration:.3f},format=yuv420p[vout]"
+            )
+            _encode_underlay(_segment_inputs(plan), graph, target, duration, fps)
+        for focus in data["focus"]:
+            _focus_still(target, folder / focus["src"], focus["t"], out, fps)
+        return target
     if scene.type == "multi_clip":
         clock = Clock(project, scene, duration)
         starts = segment_starts(scene, clock, duration)
@@ -724,6 +836,8 @@ def render_payload(project: Project, scene, duration: float, has_video: bool, sp
         return timeline_data(project, scene, duration, spec)
     if scene.type == "process_kpi":
         return process_data(project, scene, duration)
+    if scene.type == "tiles":
+        return tiles_data(project, scene, duration)
     raise RuntimeError(f"{scene.type} has no slide template")
 
 

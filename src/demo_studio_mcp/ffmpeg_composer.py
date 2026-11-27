@@ -250,11 +250,30 @@ def build_xfade_script(durations: list[float], transition: str, transition_sec: 
     return ";\n".join(parts), offsets
 
 
-def build_duck_script(video_duration: float) -> str:
-    """Music under the narration, pushed down while someone speaks; loudness is normalised once, on the final mix."""
+def build_duck_script(
+    video_duration: float,
+    start_sec: float = 0.0,
+    volume: float = 0.15,
+    fade_in_sec: float = 0.0,
+    fade_out_sec: float = 0.0,
+) -> str:
+    """Music under the narration, pushed down while someone speaks; loudness is normalised once, on the final mix.
+
+    The music can start late (after an opening clip with its own sound) and fade in and out.
+    """
+    start = max(0.0, min(start_sec, video_duration - 1.0))
+    length = video_duration - start
+    shape = ""
+    if fade_in_sec > 0:
+        shape += f",afade=t=in:st=0:d={min(fade_in_sec, length / 2):.3f}"
+    if fade_out_sec > 0:
+        fade = min(fade_out_sec, length / 2)
+        shape += f",afade=t=out:st={max(0.0, length - fade - 0.5):.3f}:d={fade:.3f}"
+    if start > 0:
+        shape += f",adelay=delays={round(start * 1000)}:all=1"
     return (
         f"[0:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asplit=2[narr][key];\n"
-        f"[1:a]aloop=loop=-1:size=2147483647,atrim=0:{video_duration:.3f},volume=0.15,"
+        f"[1:a]aloop=loop=-1:size=2147483647,atrim=0:{length:.3f},volume={volume:g}{shape},"
         f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bg];\n"
         f"[bg][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[ducked];\n"
         f"[narr][ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,{_LOUDNORM}[aout]"

@@ -12,6 +12,11 @@
   .win .st b { width: 10px; height: 10px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
   .win .screen { position: absolute; left: 0; top: {{ g.win.bar }}px; width: {{ g.win.w }}px; height: {{ g.win.h }}px; border-radius: 0 0 20px 20px;
     background: color-mix(in srgb, var(--bg) 82%, #000); }
+  .win .fz { position: absolute; left: 0; top: {{ g.win.bar }}px; width: {{ g.win.w }}px; height: {{ g.win.h }}px; border-radius: 0 0 20px 20px; overflow: hidden; opacity: 0; }
+  .win .fz img { position: absolute; left: 0; top: 0; width: {{ g.win.w }}px; height: {{ g.win.h }}px; transform-origin: 0 0; }
+  .win .fz .hl { position: absolute; border: 3px solid var(--c); border-radius: 12px; opacity: 0;
+    background: color-mix(in srgb, var(--c) 9%, transparent);
+    box-shadow: 0 0 22px color-mix(in srgb, var(--c) 80%, transparent), inset 0 0 12px color-mix(in srgb, var(--c) 35%, transparent); }
   .kc { position: absolute; left: {{ g.cards.x }}px; width: {{ g.cards.w }}px; height: {{ g.cards.h }}px; }
   .kc .tile { position: absolute; left: 28px; top: {{ (g.cards.h - 76) / 2 }}px; width: 76px; height: 76px; }
   .kc .txt { position: absolute; left: 128px; right: 28px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
@@ -27,6 +32,9 @@
       {% if d.status %}<div class="st"><b></b>{{ d.status }}</div>{% endif %}
     </div>
     <div class="screen" id="screen"></div>
+    {% for f in d.focus %}
+    <div class="fz" id="fz{{ loop.index0 }}"><img src="{{ f.src }}" alt="" onerror="this.style.visibility='hidden'"><div class="hl" style="--c: {{ f.color }}"></div></div>
+    {% endfor %}
   </div>
   {% for c in d.cards %}
   <div class="card kc" id="kc{{ loop.index0 }}" data-name="{{ c.title }}" style="top: {{ g.cards.y + loop.index0 * (g.cards.h + g.cards.gap) }}px; --c: {{ c.color }}">
@@ -34,7 +42,7 @@
     <div class="tile"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>
     <div class="txt" id="kt{{ loop.index0 }}">
       <div class="t hf">{{ c.title }}</div>
-      {% if c.value %}<div class="v hf">{{ c.value }}</div>{% endif %}
+      {% if c.value %}<div class="v hf"{% if c.value_color %} style="color: {{ c.value_color }}"{% endif %}>{{ c.value }}</div>{% endif %}
       {% if c.text %}<div class="s">{{ c.text }}</div>{% endif %}
     </div>
   </div>
@@ -57,6 +65,24 @@
         const lit = t < c.off ? prog(t, c.t + 0.2, 0.5) : 1 - prog(t, c.off, 0.4);
         $(".glow", el).style.opacity = lit.toFixed(3);
         $("#kt" + i).style.opacity = (t < c.off ? 1 : lerp(1, 0.62, prog(t, c.off, 0.4))).toFixed(3);
+      });
+      const W = {{ g.win.w }}, H = {{ g.win.h }};
+      DATA.focus.forEach((f, i) => {
+        const el = $("#fz" + i);
+        const fade = DATA.crossfade > 0 ? 1 - smooth((t - f.end) / DATA.crossfade) : (t < f.end ? 1 : 0);
+        const on = t >= f.t ? fade : 0;
+        el.style.opacity = on.toFixed(3);
+        if (on <= 0) return;
+        const s = smooth((t - f.t) / f.zs);
+        const x0 = lerp(0, f.zoom[0], s), y0 = lerp(0, f.zoom[1], s), cw = lerp(W, f.zoom[2], s);
+        const S = W / cw;
+        $("img", el).style.transform = "translate(" + (-x0 * S).toFixed(2) + "px," + (-y0 * S).toFixed(2) + "px) scale(" + S.toFixed(5) + ")";
+        const hl = $(".hl", el), pad = 10;
+        hl.style.opacity = prog(t, f.t + 0.83 * f.zs, 0.5).toFixed(3);
+        hl.style.left = ((f.box[0] - x0) * S - pad).toFixed(1) + "px";
+        hl.style.top = ((f.box[1] - y0) * S - pad).toFixed(1) + "px";
+        hl.style.width = ((f.box[2] - f.box[0]) * S + 2 * pad).toFixed(1) + "px";
+        hl.style.height = ((f.box[3] - f.box[1]) * S + 2 * pad).toFixed(1) + "px";
       });
     });
 {% endblock %}

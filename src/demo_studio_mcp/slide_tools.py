@@ -3,7 +3,7 @@ Slide scene tools, scene duplication, and storyboard import/export for Demo Stud
 
 Author: Pawan Gunjkar (pawangunjkar@gmail.com)
 
-Slide scenes (hero, demo_split, story, timeline, process_kpi) and multi_clip take
+Slide scenes (hero, demo_split, story, timeline, process_kpi, tiles) and multi_clip take
 nested JSON for cards, segments, and steps. Every add tool takes insert_at, and
 narration_lines turns on the per-line narration clock that anchors refer to.
 """
@@ -232,11 +232,13 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         segments: Annotated[str, Field(description=(
             'JSON list of 1-12 pieces: [{"start_sec": 58, "end_sec": 76, "crop": {"x": 590, "y": 225, "w": 960, "h": 810}}]. '
             "Segment k starts 0.3 s before narration line k and is retimed to fill its slot (fit=false plays at 1x and holds). "
-            "crop is in source pixels; video_path per segment mixes sources; at overrides the start. " + _ANCHOR
+            "crop is in source pixels; video_path per segment mixes sources; at overrides the start. "
+            'focus {"box": {"x": 632, "y": 527, "w": 480, "h": 122}, "at_frac": 0.5, "zoom_max": 1.55, "color": null} plays the footage '
+            "in the first at_frac of the slot, then freezes, zooms into box (source pixels) and outlines it in the card's colour. " + _ANCHOR
         ))],
         cards: Annotated[str | None, Field(description=(
             'JSON list of up to 4 key-message cards: [{"title": "Customer asks", "text": "...", "icon": "chat", "color": "accent"}]; '
-            'value replaces text with a bold coloured line, e.g. "▼ $80.27 lower". Card k lights up with segment k. ' + _COLORS
+            'value replaces text with a bold coloured line, e.g. "▼ $80.27 lower" (value_color sets its colour, default the card colour). Card k lights up with segment k. ' + _COLORS
         ))] = None,
         subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
         window_label: Annotated[str | None, Field(description="Text in the window title bar.")] = None,
@@ -397,6 +399,43 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         return add_scene(store, project_id, payload, insert_at, extra)
 
     @mcp.tool(structured_output=False)
+    def demo_add_tiles_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide title.")],
+        tiles: Annotated[str, Field(description=(
+            'JSON list of 2-6 tiles: [{"title": "Instant answers, 24×7", "text": "Accurate, in plain language", "icon": "bolt", "color": "accent", "at": null}]. '
+            + _COLORS + " " + _ANCHOR
+        ))],
+        columns: Annotated[int | None, Field(description="Tiles per row, 1-3. Default: 2 for 2 or 4 tiles, else 3.")] = None,
+        subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
+        narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
+        narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
+        chapter: Annotated[str | None, Field(description=_CHAPTER)] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA)] = None,
+    ) -> str:
+        """
+        Add a value slide: a grid of icon tiles that light up one by one as each is narrated, the others dimmed.
+
+        Without anchors the last len(tiles) narration lines light the tiles in order, so the first
+        lines can introduce the slide ("Why does this matter?").
+
+        Example:
+            demo_add_tiles_scene(project_id="acme-3f9a1c", title="Why it matters",
+                tiles='[{"title": "Instant answers", "icon": "bolt"}, {"title": "Fewer calls", "icon": "headset"}, {"title": "Right offers", "icon": "cart"}, {"title": "Low risk", "icon": "lock"}]',
+                narration_lines='["Why does this matter?", "Instant answers.", "Fewer calls.", "The right offer.", "And low risk."]')
+        """
+        try:
+            payload = {
+                "type": "tiles", "title": title, "tiles": json_list(tiles, "tiles"), "columns": columns,
+                "subtitle": subtitle, "chapter": chapter,
+                "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
+            }
+        except ValueError as exc:
+            return fmt_err(str(exc), "pass tiles as a JSON array")
+        return add_scene(store, project_id, payload, insert_at, extra)
+
+    @mcp.tool(structured_output=False)
     def demo_add_multi_clip_scene(
         project_id: Annotated[str, Field(description=_PROJECT)],
         title: Annotated[str, Field(description="Scene title (not drawn).")],
@@ -434,7 +473,7 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         project_id: Annotated[str, Field(description=_PROJECT)],
         scene: Annotated[str, Field(description=(
             'One scene as JSON with a "type": title, summary, flow, screenshot, video_clip, hero, demo_split, story, timeline, '
-            "process_kpi, or multi_clip, and that type's fields (the same names the demo_add_* tools and demo_export_storyboard use)."
+            "process_kpi, tiles, or multi_clip, and that type's fields (the same names the demo_add_* tools and demo_export_storyboard use)."
         ))],
         insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
     ) -> str:
@@ -600,6 +639,7 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
     _self.demo_add_story_scene = demo_add_story_scene
     _self.demo_add_timeline_scene = demo_add_timeline_scene
     _self.demo_add_process_kpi_scene = demo_add_process_kpi_scene
+    _self.demo_add_tiles_scene = demo_add_tiles_scene
     _self.demo_add_multi_clip_scene = demo_add_multi_clip_scene
     _self.demo_add_scene = demo_add_scene
     _self.demo_duplicate_scene = demo_duplicate_scene
