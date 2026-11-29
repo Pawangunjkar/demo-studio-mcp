@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from demo_studio_mcp.binaries import probe_duration, probe_media
 from demo_studio_mcp.ffmpeg_composer import (
+    boundary_gaps,
     build_caption_command,
     build_clip_audio_mix,
     build_duck_script,
@@ -60,6 +61,7 @@ from demo_studio_mcp.models import (
     VideoClipScene,
     WebRecordingScene,
     WordTiming,
+    transition_name,
 )
 from demo_studio_mcp.pptx_exporter import export_presentation
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, content_hash, data_root, fmt_err, fmt_ok, inside
@@ -93,6 +95,12 @@ from demo_studio_mcp.narration import (
 from demo_studio_mcp.tts_engine import DEFAULT_PROSODY, get_provider, scene_duration, shift_timings, synthesize_to_file
 
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
+_TRANSITION = (
+    "Transition between scenes for this render (scenes with transition_in keep theirs): fade, fadeblack, fadewhite, "
+    "dissolve, zoomin, hblur, pixelize, radial, distance, wipeleft/right/up/down, slideleft/right/up/down, "
+    "smoothleft/right/up/down, circleopen/close, vertopen/close, horzopen/close, diagtl/tr/bl/br, squeezeh/v, none; "
+    "aliases cut, zoom, blur, push, iris."
+)
 _READ = ToolAnnotations(read_only_hint=True)
 _PREVIEW = ToolAnnotations(idempotent_hint=True)
 
@@ -186,7 +194,7 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
         ), ge=0)] = None,
         burn_subtitles: Annotated[bool, Field(description="Burn captions into the picture. Default false. The SRT file is always written.")] = False,
         caption_style: Annotated[str | None, Field(description="lower_third or word_highlight.")] = None,
-        transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
+        transition_type: Annotated[str | None, Field(description=_TRANSITION)] = None,
         async_mode: Annotated[bool, Field(description="Return a job id immediately when true.")] = True,
         overwrite: Annotated[bool, Field(description="Allow replacing an output that already exists.")] = False,
         write_vtt: Annotated[bool, Field(description="Also write a WebVTT sidecar.")] = False,
@@ -211,8 +219,11 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
             return fmt_err(str(exc), "call demo_list_projects to see valid ids")
         if caption_style and caption_style not in ("lower_third", "word_highlight"):
             return fmt_err("caption_style must be lower_third or word_highlight", "pick one of those styles")
-        if transition_type and transition_type not in ("fade", "wipeleft", "slideup", "none"):
-            return fmt_err("unknown transition_type", "use fade, wipeleft, slideup, or none")
+        if transition_type:
+            try:
+                transition_type = transition_name(transition_type)
+            except ValueError as exc:
+                return fmt_err(str(exc), "pick a listed transition")
         music = None
         if bg_music_path:
             try:
@@ -938,14 +949,42 @@ def _music_auto_start(project: Project, gap: float) -> float:
     return 0.0
 
 
+def transition_plan(project: Project, default: str | None = None) -> tuple[list[str], list[float]]:
+    """Transition type and overlap for each scene boundary.
+
+    A scene's transition_in / transition_sec override the default (the render's transition_type, else the
+    project setting). Overlaps are capped at 45% of the shorter neighbour. When only some boundaries are
+    "none", those become a one-frame fade so the whole video can go through one xfade chain.
+    """
+    settings = project.settings
+    default = default or settings.transition.type
+    frame = 1.0 / settings.fps
+    kinds: list[str] = []
+    gaps: list[float] = []
+    for before, scene in zip(project.scenes, project.scenes[1:]):
+        kind = scene.transition_in or default
+        sec = 0.0 if kind == "none" else (scene.transition_sec or settings.transition.duration_sec)
+        shortest = min(before.duration_sec or 0, scene.duration_sec or 0)
+        if shortest > 0:
+            sec = min(sec, max(frame, 0.45 * shortest))
+        kinds.append(kind)
+        gaps.append(round(sec, 4))
+    if any(kind != "none" for kind in kinds):
+        gaps = [frame if kind == "none" else gap for kind, gap in zip(kinds, gaps)]
+        kinds = ["fade" if kind == "none" else kind for kind in kinds]
+    return kinds, gaps
+
+
 def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) -> dict:
     settings = project.settings
     transition = job.transition_type or settings.transition.type
-    gap = 0 if transition == "none" else settings.transition.duration_sec
+    kinds, gaps = transition_plan(project, transition)
     durations = [scene.duration_sec or 0 for scene in project.scenes]
-    total = output_duration(durations, transition, gap)
+    total = output_duration(durations, kinds, gaps)
     out = Path(project.folder) / "out"
     out.mkdir(parents=True, exist_ok=True)
+    if any(scene.transition_in or scene.transition_sec for scene in project.scenes[1:]):
+        transition = ",".join(f"{kind}:{gap:g}" for kind, gap in zip(kinds, gaps))
     render_id = hashlib.sha256(
         f"{project.project_id}|{voice}|{transition}|{job.burn_subtitles}|{job.caption_style}".encode()
     ).hexdigest()[:8]
@@ -968,13 +1007,13 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
         ffmpeg = require_ffmpeg()
         if len(clips) == 1:
             shutil.copy2(clips[0], joined)
-        elif transition == "none":
+        elif all(kind == "none" for kind in kinds):
             listing = write_concat_list(clips, work / "concat.txt")
             from demo_studio_mcp.ffmpeg_composer import build_concat_command
 
             run_ffmpeg(build_concat_command(ffmpeg, listing, joined), log, max(90, total * 4 + 60))
         else:
-            graph, _offsets = build_xfade_script(durations, transition, gap)
+            graph, _offsets = build_xfade_script(durations, kinds, gaps)
             script = work / "xfade.txt"
             script.write_text(graph, encoding="utf-8")
             cmd = [ffmpeg, "-y"]
@@ -994,7 +1033,7 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
                 music = builtin_bed(bed, total, Path(project.folder) / "scenes" / "_music")
             else:
                 music = Path(project.folder) / job.bg_music_path
-            start = job.music_start_sec if job.music_start_sec is not None else _music_auto_start(project, gap)
+            start = job.music_start_sec if job.music_start_sec is not None else _music_auto_start(project, gaps[0] if gaps else 0.0)
             script = work / "duck.txt"
             script.write_text(
                 build_duck_script(total, start, job.music_volume, job.music_fade_in_sec, job.music_fade_out_sec),
@@ -1017,7 +1056,7 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
                 "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", str(mastered),
             ]
             run_ffmpeg(cmd, log, max(90, total * 4 + 60))
-        cues = _timeline_cues(project, durations, transition, gap, max_seconds=6.0)
+        cues = _timeline_cues(project, durations, kinds, gaps, max_seconds=6.0)
         srt_path = out / f"{slug}-{render_id}.srt"
         srt_path.write_text(write_srt(cues), encoding="utf-8")
         vtt_path = None
@@ -1028,10 +1067,10 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
             style = job.caption_style or "lower_third"
             caption_src = work / f"{slug}-{render_id}.ass"
             if style == "word_highlight":
-                words = _timeline_words(project, durations, transition, gap)
+                words = _timeline_words(project, durations, kinds, gaps)
                 caption_src.write_text(write_ass(words, settings.resolution[0], settings.resolution[1]), encoding="utf-8")
             else:
-                burn_cues = _timeline_cues(project, durations, transition, gap, max_seconds=3.5)
+                burn_cues = _timeline_cues(project, durations, kinds, gaps, max_seconds=3.5)
                 caption_src.write_text(
                     write_lower_third_ass(burn_cues, settings.resolution[0], settings.resolution[1]),
                     encoding="utf-8",
@@ -1051,16 +1090,18 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
         pass
     job.log_path = str(Path(project.folder) / "scenes" / "render.log")
     timeline_path = final_mp4.with_suffix(".timeline.json")
-    timeline_path.write_text(json.dumps(render_timeline(project, durations, transition, gap, final_mp4), indent=2), encoding="utf-8")
+    timeline_path.write_text(json.dumps(render_timeline(project, durations, kinds, gaps, final_mp4), indent=2), encoding="utf-8")
     return {
         "mp4": str(final_mp4), "srt": str(srt_path), "vtt": str(vtt_path) if vtt_path else None,
         "timeline": str(timeline_path), "cached": 0, "rendered": 0,
     }
 
 
-def render_timeline(project: Project, durations: list[float], transition: str, gap: float, mp4: Path) -> dict:
+def render_timeline(project: Project, durations: list[float], transition: str | list[str], gap: float | list[float], mp4: Path) -> dict:
     """Where every scene and narration line sits in the final video, for review tools and editors."""
     starts = scene_start_times(durations, transition, gap)
+    kinds = transition if isinstance(transition, list) else [transition] * max(0, len(durations) - 1)
+    gaps = boundary_gaps(durations, transition, gap)
     scenes = []
     for scene, start, length in zip(project.scenes, starts, durations):
         if scene.line_starts:
@@ -1074,17 +1115,20 @@ def render_timeline(project: Project, durations: list[float], transition: str, g
             {"index": index, "text": texts[index] if index < len(texts) else "", "start_sec": round(start + at, 3), "end_sec": round(start + at + span, 3)}
             for index, (at, span) in enumerate(line_times)
         ]
-        scenes.append(
-            {
-                "scene_id": scene.scene_id, "type": scene.type, "title": scene.title,
-                "start_sec": round(start, 3), "duration_sec": round(length, 3), "end_sec": round(start + length, 3), "lines": lines,
-            }
-        )
+        entry = {
+            "scene_id": scene.scene_id, "type": scene.type, "title": scene.title,
+            "start_sec": round(start, 3), "duration_sec": round(length, 3), "end_sec": round(start + length, 3), "lines": lines,
+        }
+        if scenes:
+            entry["transition_in"] = {"type": kinds[len(scenes) - 1], "duration_sec": round(gaps[len(scenes) - 1], 3)}
+        scenes.append(entry)
     width, height = project.settings.resolution
+    uniform = len(set(kinds)) <= 1 and len(set(gaps)) <= 1
     return {
         "mp4": mp4.name, "duration_sec": round(output_duration(durations, transition, gap), 3),
         "resolution": [width, height], "fps": project.settings.fps,
-        "transition": {"type": transition, "duration_sec": gap}, "scenes": scenes,
+        "transition": {"type": kinds[0] if kinds else "none", "duration_sec": gaps[0] if gaps else 0.0} if uniform else {"type": "per_scene"},
+        "scenes": scenes,
     }
 
 

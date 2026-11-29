@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import AliasChoices, BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, model_validator
 
 RENDERER_VERSION = "9"
 
@@ -143,8 +143,35 @@ def check_flow_style(style: dict[str, Any] | None) -> None:
         check_partial(FLOW_STYLE_PARTS[key], part, f"style.{key}")
 
 
+TRANSITIONS = (
+    "fade", "fadeblack", "fadewhite", "fadegrays", "dissolve", "distance", "hblur", "pixelize", "zoomin", "radial",
+    "wipeleft", "wiperight", "wipeup", "wipedown", "wipetl", "wipetr", "wipebl", "wipebr",
+    "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "smoothup", "smoothdown",
+    "circleopen", "circleclose", "circlecrop", "rectcrop", "vertopen", "vertclose", "horzopen", "horzclose",
+    "diagtl", "diagtr", "diagbl", "diagbr", "hlslice", "hrslice", "vuslice", "vdslice", "squeezeh", "squeezev",
+    "none",
+)
+TRANSITION_ALIASES = {
+    "cut": "none", "crossfade": "fade", "black": "fadeblack", "white": "fadewhite", "blur": "hblur", "zoom": "zoomin",
+    "push": "smoothleft", "slide": "slideleft", "wipe": "wipeleft", "iris": "circleopen", "circle": "circleopen",
+}
+def transition_name(value: str) -> str:
+    """Canonical transition name for a name or alias; raises ValueError for unknown names."""
+    name = TRANSITION_ALIASES.get(value.strip().lower(), value.strip().lower())
+    if name not in TRANSITIONS:
+        raise ValueError(f"unknown transition {value!r}; use one of {', '.join(TRANSITIONS)} (or cut, zoom, blur, push, iris)")
+    return name
+
+
+def _transition_alias(value: object) -> object:
+    return TRANSITION_ALIASES.get(value.strip().lower(), value.strip().lower()) if isinstance(value, str) else value
+
+
+TransitionName = Annotated[Literal[TRANSITIONS], BeforeValidator(_transition_alias)]  # type: ignore[valid-type]
+
+
 class Transition(BaseModel):
-    type: Literal["fade", "wipeleft", "slideup", "none"] = "fade"
+    type: TransitionName = "fade"
     duration_sec: float = 0.5
 
 
@@ -390,6 +417,8 @@ class SceneBase(BaseModel):
     tail_sec: float | None = Field(default=None, ge=0, le=10)
     line_starts: list[float] = Field(default_factory=list)
     line_durations: list[float] = Field(default_factory=list)
+    transition_in: TransitionName | None = None
+    transition_sec: float | None = Field(default=None, ge=0.1, le=2.0)
 
     @model_validator(mode="after")
     def lines_match_script(self):
@@ -1070,7 +1099,7 @@ class RenderJob(BaseModel):
     tts_provider: str = "edge"
     burn_subtitles: bool = False
     caption_style: Literal["lower_third", "word_highlight"] = "lower_third"
-    transition_type: Literal["fade", "wipeleft", "slideup", "none"] | None = None
+    transition_type: TransitionName | None = None
     bg_music_path: str | None = None
     music_volume: float = 0.15
     music_start_sec: float | None = None

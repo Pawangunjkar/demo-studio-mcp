@@ -46,7 +46,8 @@ _SUBTITLE = "Optional line under the slide title."
 _CHAPTER = 'Chapter chip: "auto" numbers slides 01, 02, ... (consecutive slides with the same title share a number), a fixed label, or "" for none.'
 _EXTRA = (
     "Optional JSON object of any other scene fields, e.g. {\"lead_sec\": 0.8, \"voice_rate\": \"+5%\", \"theme_override\": \"neon-dark\", "
-    "\"backdrop\": {\"style\": \"orbs\"}}."
+    "\"backdrop\": {\"style\": \"orbs\"}, \"transition_in\": \"circleopen\", \"transition_sec\": 0.8} (transition_in is the "
+    "transition from the previous scene into this one; \"none\" is a hard cut)."
 )
 STORYBOARD_SETTINGS = (
     "theme", "brand", "font_family", "backdrop", "flow_style", "default_voice", "transition", "scene_padding_before_sec",

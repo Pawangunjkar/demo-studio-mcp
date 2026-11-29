@@ -226,25 +226,35 @@ def build_normalize_script(width: int, height: int, fps: int, has_audio: bool) -
     return video + ";\n" + audio
 
 
-def build_xfade_script(durations: list[float], transition: str, transition_sec: float) -> tuple[str, list[float]]:
+def boundary_gaps(durations: list[float], transition: str | list[str], transition_sec: float | list[float]) -> list[float]:
+    """Overlap at each scene boundary: one value per boundary, or the same value everywhere ("none" overlaps 0)."""
+    if isinstance(transition_sec, list):
+        return list(transition_sec)
+    if transition == "none":
+        return [0.0] * max(0, len(durations) - 1)
+    return [transition_sec] * max(0, len(durations) - 1)
+
+
+def build_xfade_script(durations: list[float], transition: str | list[str], transition_sec: float | list[float]) -> tuple[str, list[float]]:
+    """xfade/acrossfade chain; transition and transition_sec are one value for every boundary or one per boundary."""
     if len(durations) < 2:
         raise ValueError("xfade needs at least two scenes")
+    kinds = list(transition) if isinstance(transition, list) else [transition] * (len(durations) - 1)
+    gaps = boundary_gaps(durations, transition, transition_sec)
     offsets: list[float] = []
     cursor = 0.0
-    for duration in durations[:-1]:
+    for duration, gap in zip(durations[:-1], gaps):
         cursor += duration
-        offsets.append(cursor - transition_sec)
-        cursor -= transition_sec
+        offsets.append(cursor - gap)
+        cursor -= gap
     parts = []
     prev_v = "[0:v]"
     prev_a = "[0:a]"
-    for index, offset in enumerate(offsets, start=1):
+    for index, (offset, kind, gap) in enumerate(zip(offsets, kinds, gaps), start=1):
         out_v = "[vout]" if index == len(offsets) else f"[v{index}]"
         out_a = "[aout]" if index == len(offsets) else f"[a{index}]"
-        parts.append(
-            f"{prev_v}[{index}:v]xfade=transition={transition}:duration={transition_sec}:offset={offset:.3f}{out_v}"
-        )
-        parts.append(f"{prev_a}[{index}:a]acrossfade=d={transition_sec}:c1=tri:c2=tri{out_a}")
+        parts.append(f"{prev_v}[{index}:v]xfade=transition={kind}:duration={gap:g}:offset={offset:.3f}{out_v}")
+        parts.append(f"{prev_a}[{index}:a]acrossfade=d={gap:g}:c1=tri:c2=tri{out_a}")
         prev_v = out_v
         prev_a = out_a
     return ";\n".join(parts), offsets
@@ -389,22 +399,16 @@ def write_concat_list(paths: list[Path], destination: Path) -> Path:
     return destination
 
 
-def output_duration(durations: list[float], transition: str, transition_sec: float) -> float:
+def output_duration(durations: list[float], transition: str | list[str], transition_sec: float | list[float]) -> float:
     if not durations:
         return 0
-    if transition == "none" or len(durations) == 1:
-        return sum(durations)
-    return sum(durations) - transition_sec * (len(durations) - 1)
+    return sum(durations) - sum(boundary_gaps(durations, transition, transition_sec))
 
 
-def scene_start_times(durations: list[float], transition: str, transition_sec: float) -> list[float]:
+def scene_start_times(durations: list[float], transition: str | list[str], transition_sec: float | list[float]) -> list[float]:
     starts = [0.0]
-    if transition == "none":
-        for duration in durations[:-1]:
-            starts.append(starts[-1] + duration)
-        return starts
-    for duration in durations[:-1]:
-        starts.append(starts[-1] + duration - transition_sec)
+    for duration, gap in zip(durations[:-1], boundary_gaps(durations, transition, transition_sec)):
+        starts.append(starts[-1] + duration - gap)
     return starts
 
 

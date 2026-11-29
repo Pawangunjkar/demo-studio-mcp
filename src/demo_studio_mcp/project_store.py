@@ -32,7 +32,10 @@ from demo_studio_mcp.models import (
     parse_scene,
 )
 
-HASH_EXCLUDE = {"status", "clip_path", "duration_sec", "word_timings", "content_hash", "error", "line_starts", "line_durations"}
+HASH_EXCLUDE = {
+    "status", "clip_path", "duration_sec", "word_timings", "content_hash", "error", "line_starts", "line_durations",
+    "transition_in", "transition_sec",
+}
 
 
 def utc_now() -> str:

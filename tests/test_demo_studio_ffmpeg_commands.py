@@ -38,6 +38,18 @@ class FfmpegCommandTests(unittest.TestCase):
         self.assertEqual(graph.count("acrossfade="), 2)
         self.assertIn("transition=fade", graph)
 
+    def test_per_boundary_transitions_and_overlaps(self):
+        from demo_studio_mcp.ffmpeg_composer import output_duration, scene_start_times
+
+        graph, offsets = build_xfade_script([4, 5, 6], ["circleopen", "zoomin"], [0.5, 1.0])
+        self.assertEqual(offsets, [3.5, 7.5])
+        self.assertIn("xfade=transition=circleopen:duration=0.5:offset=3.500", graph)
+        self.assertIn("xfade=transition=zoomin:duration=1:offset=7.500", graph)
+        self.assertIn("acrossfade=d=1:", graph)
+        self.assertEqual(scene_start_times([4, 5, 6], ["circleopen", "zoomin"], [0.5, 1.0]), [0.0, 3.5, 7.5])
+        self.assertEqual(output_duration([4, 5, 6], ["circleopen", "zoomin"], [0.5, 1.0]), 13.5)
+        self.assertEqual(scene_start_times([4, 5], "none", 0.5), [0.0, 4.0], "none overlaps nothing")
+
     def test_none_transition_uses_concat_demuxer(self):
         folder = Path(tempfile.mkdtemp())
         listing = write_concat_list([folder / "a.mp4", folder / "b.mp4"], folder / "concat.txt")

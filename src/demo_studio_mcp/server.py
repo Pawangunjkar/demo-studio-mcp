@@ -36,7 +36,7 @@ from demo_studio_mcp.binaries import (
 )
 from demo_studio_mcp.credential_store import CredentialStore
 from demo_studio_mcp.flow_tools import register_flow_tools
-from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, COLOR_PATTERN, Settings
+from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, COLOR_PATTERN, Settings, transition_name
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
 from demo_studio_mcp.prompts_resources import register_prompts_resources
 from demo_studio_mcp.recording_tools import register_recording_tools
@@ -425,7 +425,12 @@ def demo_update_project_settings(
     flow_style: Annotated[str | None, Field(description=_FLOW_STYLE + " Applies to every flow diagram on the project theme. '{}' or 'theme' clears it.")] = None,
     default_voice: Annotated[str | None, Field(description="Voice used when a render or preview does not name one (see demo_list_voices).")] = None,
     fps: Annotated[int | None, Field(description="24, 30, or 60.")] = None,
-    transition_type: Annotated[str | None, Field(description="fade, wipeleft, slideup, or none.")] = None,
+    transition_type: Annotated[str | None, Field(description=(
+        "Default transition between scenes: fade, fadeblack, fadewhite, dissolve, zoomin, hblur, pixelize, radial, distance, "
+        "wipeleft/right/up/down, slideleft/right/up/down, smoothleft/right/up/down, circleopen/close, vertopen/close, "
+        "horzopen/close, diagtl/tr/bl/br, squeezeh/v, or none (aliases: cut, zoom, blur, push, iris). "
+        'A scene can override it with {"transition_in": "...", "transition_sec": 0.8} (extra or demo_update_scene patch).'
+    ))] = None,
     transition_sec: Annotated[float | None, Field(description="Transition length, 0.1 to 2 seconds.")] = None,
     scene_padding_before_sec: Annotated[float | None, Field(description="Silence before narration starts, 0 to 5 seconds.")] = None,
     scene_padding_after_sec: Annotated[float | None, Field(description="Hold after narration ends, 0 to 5 seconds.")] = None,
@@ -504,9 +509,10 @@ def demo_update_project_settings(
         data["fps"] = fps
         changed.append("fps")
     if transition_type is not None:
-        if transition_type not in ("fade", "wipeleft", "slideup", "none"):
-            return fmt_err("unknown transition_type", "use fade, wipeleft, slideup, or none")
-        data["transition"]["type"] = transition_type
+        try:
+            data["transition"]["type"] = transition_name(transition_type)
+        except ValueError as exc:
+            return fmt_err(str(exc), "pick a listed transition")
         changed.append("transition_type")
     ranges = (
         ("transition_sec", transition_sec, 0.1, 2.0, ("transition", "duration_sec")),

@@ -699,6 +699,51 @@ class GenericSlideDataTests(unittest.TestCase):
         self.assertIn("not valid JSON", server.demo_add_chart_scene(project_id=project_id, title="Bad", points="[oops"))
 
 
+class TransitionPlanTests(unittest.TestCase):
+    def _project_with(self, *specs):
+        project = _STORE.load(_project("Transitions"))
+        for index, extra in enumerate(specs):
+            scene = parse_scene({"scene_id": f"scn_tr{index:06d}", "type": "title", "title": f"Scene {index}", **extra})
+            scene.duration_sec = 4.0
+            project.scenes.append(scene)
+        return project
+
+    def test_scenes_override_the_default_and_cuts_become_one_frame(self):
+        project = self._project_with({}, {"transition_in": "circleopen", "transition_sec": 1.0}, {"transition_in": "none"}, {})
+        kinds, gaps = render_tools.transition_plan(project, "fade")
+        self.assertEqual(kinds, ["circleopen", "fade", "fade"], "the cut becomes a fade so one xfade chain carries everything")
+        self.assertEqual(gaps, [1.0, 1 / 30, 0.5], "the cut lasts one frame")
+        project.scenes[1].transition_sec = 2.0
+        self.assertEqual(render_tools.transition_plan(project, "fade")[1][0], 1.8, "capped at 45% of the shorter scene")
+        cuts = self._project_with({}, {}, {})
+        self.assertEqual(render_tools.transition_plan(cuts, "none"), (["none", "none"], [0.0, 0.0]), "all cuts stay on the concat path")
+
+    def test_transition_names_and_aliases(self):
+        from demo_studio_mcp.models import transition_name
+
+        self.assertEqual(transition_name("Zoom"), "zoomin")
+        self.assertEqual(transition_name("cut"), "none")
+        self.assertEqual(transition_name("smoothleft"), "smoothleft")
+        with self.assertRaises(ValueError):
+            transition_name("spin")
+        project_id = _project("Transition settings")
+        self.assertIn("transition_type", server.demo_update_project_settings(project_id=project_id, transition_type="iris"))
+        self.assertEqual(_STORE.load(project_id).settings.transition.type, "circleopen")
+        self.assertIn("unknown transition", server.demo_update_project_settings(project_id=project_id, transition_type="spin"))
+        self.assertEqual(parse_scene({"scene_id": "scn_alias00001", "type": "title", "title": "A", "transition_in": "Zoom"}).transition_in, "zoomin", "aliases work in scene JSON")
+        with self.assertRaises(ValueError):
+            parse_scene({"scene_id": "scn_alias00001", "type": "title", "title": "A", "transition_in": "spin"})
+
+    def test_timeline_records_each_transition(self):
+        project = self._project_with({}, {"transition_in": "zoomin", "transition_sec": 0.8}, {})
+        kinds, gaps = render_tools.transition_plan(project, "fade")
+        timeline = render_tools.render_timeline(project, [4.0, 4.0, 4.0], kinds, gaps, Path("out.mp4"))
+        self.assertEqual(timeline["transition"], {"type": "per_scene"})
+        self.assertEqual(timeline["scenes"][1]["transition_in"], {"type": "zoomin", "duration_sec": 0.8})
+        self.assertEqual(timeline["scenes"][2]["start_sec"], 4.0 - 0.8 + 4.0 - 0.5)
+        self.assertNotIn("transition_in", timeline["scenes"][0])
+
+
 class MusicBedTests(unittest.TestCase):
     def test_builtin_names(self):
         from demo_studio_mcp.music import builtin_name
