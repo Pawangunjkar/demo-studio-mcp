@@ -541,6 +541,22 @@ def _page_text(scene) -> list[str]:
             detail = getattr(item, "text", None) or getattr(item, "label", None) or getattr(item, "subtitle", None)
             if label:
                 rows.append(f"{label}: {detail}" if detail else label)
+    if scene.type == "bullets":
+        rows += [f"{item.text}: {item.sub}" if item.sub else item.text for item in scene.items]
+    elif scene.type == "compare":
+        heads = [column.title for column in scene.columns]
+        rows.append(" | ".join(["", *heads]).strip(" |"))
+        rows += [f"{row.label}: " + " | ".join(row.cells) for row in scene.rows]
+    elif scene.type == "chart":
+        rows += [f"{point.label}: {point.value:,.{scene.decimals}f}{scene.unit}" for point in scene.points]
+        if scene.caption:
+            rows.append(scene.caption)
+    elif scene.type == "quote":
+        rows.append(f"\u201c{scene.quote}\u201d")
+        if scene.author:
+            rows.append(" \u2014 " + ", ".join(part for part in (scene.author, scene.role) if part))
+    elif scene.type == "code":
+        rows += scene.code.splitlines()[:7]
     for name in ("title_line2", "subtitle", "footer"):
         value = getattr(scene, name, None)
         if value:

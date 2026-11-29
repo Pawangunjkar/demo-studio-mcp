@@ -65,6 +65,8 @@ mcp = MCPServer(
         "and poll demo_get_render_status. All tools take project_id; ids come from demo_list_projects. "
         "Slide templates: demo_add_hero_scene, demo_add_demo_split_scene (app window with live video), "
         "demo_add_story_scene, demo_add_timeline_scene, demo_add_process_kpi_scene, demo_add_tiles_scene, demo_add_multi_clip_scene. "
+        "General-purpose slides: demo_add_bullets_scene (key points), demo_add_compare_scene (before/after, us vs them), "
+        "demo_add_chart_scene (bar, column, line, donut), demo_add_quote_scene (testimonial), demo_add_code_scene (code walkthrough). "
         "Use narration_mode='lines' with {sentence, frac} anchors to sync animation to speech, render with draft=true "
         "first, then check the result with demo_contact_sheet and demo_verify_render."
     ),
@@ -119,6 +121,11 @@ demo_add_story_scene = _slide_tools.demo_add_story_scene
 demo_add_timeline_scene = _slide_tools.demo_add_timeline_scene
 demo_add_process_kpi_scene = _slide_tools.demo_add_process_kpi_scene
 demo_add_tiles_scene = _slide_tools.demo_add_tiles_scene
+demo_add_bullets_scene = _slide_tools.demo_add_bullets_scene
+demo_add_compare_scene = _slide_tools.demo_add_compare_scene
+demo_add_chart_scene = _slide_tools.demo_add_chart_scene
+demo_add_quote_scene = _slide_tools.demo_add_quote_scene
+demo_add_code_scene = _slide_tools.demo_add_code_scene
 demo_add_multi_clip_scene = _slide_tools.demo_add_multi_clip_scene
 demo_add_scene = _slide_tools.demo_add_scene
 demo_duplicate_scene = _slide_tools.demo_duplicate_scene

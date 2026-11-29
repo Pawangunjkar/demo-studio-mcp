@@ -241,7 +241,7 @@ All settings are optional — see [`.env.example`](.env.example).
 
 ---
 
-## 🧰 Complete Tool Reference (41 tools)
+## 🧰 Complete Tool Reference (47 tools)
 
 All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
@@ -333,7 +333,7 @@ Theme names:
 
 Per-scene looks: `theme_override` and `backdrop` on title, summary, and flow scenes; `layout` (`center`, `left`, `split`) on title cards; `flow_spec.layout` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `radial`, `auto`) and `flow_spec.style` (`node`, `edge`, `packet`) on flow diagrams.
 
-### Category 9: Slide Templates (8)
+### Category 9: Slide Templates (14)
 
 Executive-style slides on a 1920-wide stage (scaled to the output), sharing one kit: glass cards with glow, pills, icon tiles, gradient text, glow dots, speech bubbles, and an app window. Slide headers get a chapter chip (`chapter="auto"` numbers them; consecutive slides with the same title share a number) and the project kicker. Every add tool takes `insert_at` and `extra` (any other scene field as JSON).
 
@@ -345,6 +345,11 @@ Executive-style slides on a 1920-wide stage (scaled to the output), sharing one 
 | `demo_add_timeline_scene` | `project_id`, `title`, `milestones`, `today?`, `today_label`, `narration_lines?` | Roadmap line with a TODAY marker, status pills, and milestone cards that pulse as they are named. |
 | `demo_add_process_kpi_scene` | `project_id`, `title`, `steps?`, `stats?`, `footnote?`, `narration_lines?` | Process steps with flowing arrows, plus count-up KPI tiles with optional unit blocks. |
 | `demo_add_tiles_scene` | `project_id`, `title`, `tiles`, `columns?`, `narration_lines?` | Value slide: 2-6 icon tiles in a grid; each lights up (glow and top bar) as it is narrated while the others dim. The last `len(tiles)` lines light them, so earlier lines can introduce the slide. |
+| `demo_add_bullets_scene` | `project_id`, `title`, `items`, `style`, `image_path?`, `image_side`, `dim_previous`, `narration_lines?` | Key points (agenda, features, takeaways) that come in one by one: an icon or dot list, a numbered list, or a grid of cards, optionally beside a picture. |
+| `demo_add_compare_scene` | `project_id`, `title`, `columns`, `rows`, `highlight?`, `narration_lines?` | Before/after, us vs them, or plan A/B/C: 2-3 columns, rows revealed per sentence; `"yes"`/`"no"`/`"partial"` cells draw check, cross, and half marks; the `highlight` column glows at the end. |
+| `demo_add_chart_scene` | `project_id`, `title`, `points`, `kind`, `unit`, `unit_position`, `decimals`, `highlight?`, `caption?`, `max_value?`, `narration_lines?` | Animated `column`, `bar`, `line`, or `donut` chart: values grow and count up point by point with the narration; the highlighted point glows while the others dim; an optional takeaway pill. |
+| `demo_add_quote_scene` | `project_id`, `title`, `quote`, `author?`, `role?`, `image_path?`, `emphasis?`, `narration_lines?` | Testimonial: the words light up in reading order with the narration, emphasised phrases in the theme gradient, then the author (with avatar or logo). |
+| `demo_add_code_scene` | `project_id`, `title`, `code`, `language`, `file_name?`, `typing`, `typing_sec?`, `steps?`, `narration_lines?` | Code walkthrough in an editor window: syntax-highlighted code types in, then steps highlight lines (the rest dims) with a note beside the code. Up to 22 lines. |
 | `demo_add_multi_clip_scene` | `project_id`, `title`, `video_path`, `segments`, `crossfade_sec`, `narration_lines?`, `duration_sec?` | Several cropped pieces of one or more recordings as one full-frame scene, cut on sentence anchors. |
 | `demo_add_scene` | `project_id`, `scene`, `insert_at?` | Adds any scene type from one JSON object. |
 | `demo_duplicate_scene` | `project_id`, `scene_id`, `insert_at?`, `patch?` | Copies a scene under a new id (right after the original by default), optionally patching fields. |
@@ -352,6 +357,10 @@ Executive-style slides on a 1920-wide stage (scaled to the output), sharing one 
 **Narration clock.** With `narration_mode="lines"` (or `narration_lines` on a scene) every sentence is synthesized on its own, trimmed of silence, cached by voice and text, and placed at `lead + previous lines + gap`. Anchors `{"sentence": k, "frac": f, "offset_sec": s}` or `{"time_sec": t}` drive every animation, so the picture follows the voice exactly. Scenes take `lead_sec`, `gap_sec`, `tail_sec`, `voice_rate`, `voice_pitch`, and `voice_volume`; the project `pronunciations` map (`{"CES": "C E S"}`) is applied before TTS.
 
 **Layout checks.** `demo_preview_frame` reports `layout:` notes for slide scenes: text overflowing its box, overlapping cards, text under 15 px on the 1920 stage, and text leaving the frame.
+
+**Portrait and square.** The bullets, compare, chart, quote, and code slides lay out on a narrower stage scaled up for `9:16` (×1.5) and `1:1` (×1.25), and stack side-by-side parts (picture, donut legend, code notes) vertically, so vertical videos stay readable. Without anchors their items follow the last narration lines, or spread over the slide when there are fewer lines than items; a short narration gets enough time for every item to land.
+
+**Icons.** Cards, tiles, and list items take any of 61 icon names (`user`, `bolt`, `shield`, `chart`, `rocket`, `puzzle`, `trophy`, `brain`, `terminal`, …) or aliases such as `ai`, `integration`, `security`, `growth`, `delivery`; unknown names are reported when the scene is added.
 
 ### Category 10: Storyboards (2)
 

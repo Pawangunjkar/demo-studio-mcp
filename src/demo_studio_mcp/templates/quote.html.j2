@@ -1,0 +1,50 @@
+{% extends "_slide_base.html.j2" %}
+{% block style %}
+  #qb { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 40px; }
+  .qm { width: 104px; height: 104px; color: var(--accent); opacity: 0; transform-origin: 0 100%; }
+  .qm .ic { width: 100%; height: 100%; stroke: none; }
+  .qt { line-height: 1.36; font-weight: 600; }
+  .qt .w { opacity: 0.14; }
+  .au { display: flex; align-items: center; gap: 28px; opacity: 0; }
+  .au img { width: 116px; height: 116px; border-radius: 50%; object-fit: cover; border: 3px solid var(--accent); flex: none; }
+  .au .ln { width: 6px; height: 84px; border-radius: 3px; background: linear-gradient(var(--grad-a), var(--grad-b)); flex: none; }
+  .au .who { display: flex; flex-direction: column; gap: 6px; }
+  .au .n { font-size: 36px; white-space: nowrap; }
+  .au .r { font-size: 26px; color: var(--muted); white-space: nowrap; }
+{% endblock %}
+{% block stage %}
+  <div class="gz" style="width: {{ d.frame.vw }}px; height: {{ d.frame.vh }}px; transform: scale({{ d.frame.s }})">
+  <div id="qb" style="left: {{ d.x }}px; width: {{ d.w }}px; top: {{ d.top }}px; height: {{ d.height }}px">
+    <div class="qm"><svg class="ic"><use href="#i-quote"/></svg></div>
+    <div class="qt" style="font-size: {{ d.size }}px">{% for w in d.words %}<span class="w{% if w.em %} grad{% endif %}">{{ w.w }}</span>{% if not loop.last %} {% endif %}{% endfor %}</div>
+    {% if d.author %}
+    <div class="au">
+      {% if d.avatar %}<img src="{{ d.avatar }}" alt="">{% else %}<div class="ln"></div>{% endif %}
+      <div class="who">
+        <div class="n hf fit" data-maxw="{{ d.w - 150 }}">{{ d.author }}</div>
+        {% if d.role %}<div class="r fit" data-maxw="{{ d.w - 150 }}">{{ d.role }}</div>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  </div>
+{% endblock %}
+{% block script %}
+    UPDATERS.push((t) => {
+      const words = $$(".qt .w");
+      const n = Math.max(1, words.length);
+      words.forEach((el, i) => {
+        const at = DATA.w0 + (DATA.w1 - DATA.w0) * i / n;
+        el.style.opacity = lerp(0.14, 1, prog(t, at, 0.4)).toFixed(3);
+      });
+      const q = prog(t, 0.15, 0.8);
+      $(".qm").style.opacity = q.toFixed(3);
+      $(".qm").style.transform = "scale(" + lerp(0.7, 1, q).toFixed(3) + ")";
+      const au = $(".au");
+      if (au) {
+        const a = prog(t, DATA.author_t, 0.7);
+        au.style.opacity = a.toFixed(3);
+        au.style.transform = "translateY(" + (20 * (1 - a)).toFixed(2) + "px)";
+      }
+    });
+{% endblock %}

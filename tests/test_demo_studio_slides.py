@@ -101,6 +101,43 @@ TILES = {
     ],
     "narration_lines": ["Why does this matter?", "Instant answers.", "Fewer calls.", "The right offer.", "And low risk."],
 }
+BULLETS = {
+    "type": "bullets", "title": "What you get", "style": "list",
+    "items": [
+        {"text": "Set up in minutes", "sub": "No code, no install", "icon": "bolt"},
+        {"text": "Works with your stack", "icon": "integration"},
+        {"text": "Enterprise-grade security", "icon": "shield"},
+    ],
+    "narration_lines": ["Here is what you get.", "Set up in minutes.", "It works with your stack.", "And it is secure."],
+}
+COMPARE = {
+    "type": "compare", "title": "Before and after", "highlight": 1,
+    "columns": [{"title": "Before", "icon": "clock"}, {"title": "With Acme", "icon": "bolt"}],
+    "rows": [{"label": "Setup time", "cells": ["2 weeks", "10 minutes"]}, {"label": "Self-service", "cells": ["no", "yes"]}, {"label": "Audit trail", "cells": ["partial", "yes"]}],
+    "narration_lines": ["Setup took two weeks.", "Customers serve themselves.", "Every step is audited."],
+}
+CHART = {
+    "type": "chart", "title": "Resolution time", "kind": "column", "unit": "min", "highlight": 2, "caption": "7x faster",
+    "points": [{"label": "2023", "value": 42}, {"label": "2024", "value": 18}, {"label": "2025", "value": 6}],
+    "narration_lines": ["42 minutes.", "18 minutes.", "6 minutes today."],
+}
+DONUT = {
+    "type": "chart", "title": "Where tickets come from", "kind": "donut", "highlight": 0,
+    "points": [{"label": "Billing", "value": 46}, {"label": "Plan changes", "value": 22}, {"label": "Technical", "value": 18}, {"label": "Other", "value": 14}],
+    "narration_lines": ["Mostly billing."],
+}
+QUOTE = {
+    "type": "quote", "title": "What customers say", "quote": "We cut our support costs by 40% in the first quarter.",
+    "author": "Dana Lee", "role": "COO, Northwind", "emphasis": ["40%"],
+    "narration_lines": ["We cut our support costs by forty percent in the first quarter."],
+}
+CODE = {
+    "type": "code", "title": "Three lines to integrate", "language": "python", "file_name": "app.py",
+    "code": "from acme import Client\n\nclient = Client(api_key=KEY)  # once\nclient.send(order)",
+    "steps": [{"lines": [3], "note": "Authenticate once"}, {"lines": [4], "note": "Send the order"}],
+    "narration_lines": ["Integration takes three lines.", "Create a client.", "Send the order."],
+}
+GENERIC = (BULLETS, COMPARE, CHART, DONUT, QUOTE, CODE)
 HERO = {
     "type": "hero", "title": "AI Agents", "title_line2": "for CES Classic", "kicker": "AMDOCS", "subtitle": "Connected to Classic",
     "chips": [{"text": "Billing Care", "color": "primary"}], "badge": {"text": "NO CHANGE TO THE CORE", "icon": "lock", "color": "success"},
@@ -185,7 +222,7 @@ class NarrationClockTests(unittest.TestCase):
 
 class SlideModelTests(unittest.TestCase):
     def test_every_template_parses(self):
-        for spec in (STORY, TIMELINE, PROCESS, HERO, TILES):
+        for spec in (STORY, TIMELINE, PROCESS, HERO, TILES, *GENERIC):
             scene = parse_scene({"scene_id": "scn_test0001", **spec})
             self.assertEqual(scene.type, spec["type"])
 
@@ -221,6 +258,20 @@ class SlideModelTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             parse_scene({"scene_id": "scn_test0003", **PROCESS, "requested_duration_sec": 0})
 
+    def test_generic_templates_validate_their_shape(self):
+        bad = [
+            {**COMPARE, "rows": [{"label": "Setup", "cells": ["2 weeks"]}]},
+            {**COMPARE, "highlight": 2},
+            {**CHART, "highlight": 3},
+            {**DONUT, "points": [{"label": "A", "value": -1}]},
+            {**CODE, "code": "\n".join(f"line {n}" for n in range(23)), "steps": []},
+            {**CODE, "steps": [{"lines": [9]}]},
+            {**BULLETS, "items": []},
+        ]
+        for index, spec in enumerate(bad):
+            with self.assertRaises(ValidationError, msg=str(index)):
+                parse_scene({"scene_id": f"scn_bad{index:05d}", **spec})
+
 
 class SlideRenderTests(unittest.TestCase):
     def _html(self, project_id: str, spec: dict) -> tuple[str, Path, float, object]:
@@ -236,7 +287,7 @@ class SlideRenderTests(unittest.TestCase):
     def test_templates_render_with_header_and_data(self):
         project_id = _project("Templates")
         server.demo_update_project_settings(project_id=project_id, kicker="ACME  ·  TOUR")
-        for spec in (STORY, TIMELINE, PROCESS, HERO, TILES):
+        for spec in (STORY, TIMELINE, PROCESS, HERO, TILES, *GENERIC):
             text, _path, duration, _project_obj = self._html(project_id, spec)
             self.assertIn("const DATA", text, spec["type"])
             self.assertIn(spec["title"], text)
@@ -247,12 +298,23 @@ class SlideRenderTests(unittest.TestCase):
     @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
     def test_slides_capture_without_layout_problems(self):
         project_id = _project("Capture")
-        for spec in (STORY, TIMELINE, PROCESS, TILES):
+        for spec in (STORY, TIMELINE, PROCESS, TILES, *GENERIC):
             _text, html, duration, project = self._html(project_id, spec)
             png = Path(project.folder) / f"{spec['type']}.png"
             issues = capture_html_png(html, png, 1280, 720, duration * 0.9)
             self.assertTrue(png.is_file())
             self.assertEqual(issues, [], f"{spec['type']}: {issues}")
+
+    @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
+    def test_generic_slides_fit_portrait_and_square(self):
+        for aspect, size, specs in (("9:16", (1080, 1920), (BULLETS, DONUT, CODE)), ("1:1", (1080, 1080), (COMPARE, QUOTE))):
+            created = server.demo_create_project(name=f"Frame {aspect}", aspect_ratio=aspect)
+            project_id = _json_block(created)["project_id"]
+            for spec in specs:
+                _text, html, duration, project = self._html(project_id, spec)
+                png = Path(project.folder) / f"{spec['type']}.png"
+                issues = capture_html_png(html, png, size[0], size[1], duration * 0.9)
+                self.assertEqual(issues, [], f"{aspect} {spec['type']}: {issues}")
 
     @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
     def test_opening_a_hole_over_video_drops_no_frames(self):
@@ -516,6 +578,125 @@ class RenderLockTests(unittest.TestCase):
                 pass
         finally:
             render_jobs.LOCK_POLL_SEC = saved
+
+
+class GenericSlideDataTests(unittest.TestCase):
+    def _scene(self, project, spec, starts=None, durations=None):
+        scene = parse_scene({"scene_id": _STORE.new_scene_id(), **spec})
+        if starts:
+            scene.line_starts, scene.line_durations = starts, durations
+        project.scenes.append(scene)
+        return scene
+
+    def test_items_follow_the_last_lines_or_spread_over_the_slide(self):
+        from demo_studio_mcp.slides_generic import bullets_data
+
+        project = _STORE.load(_project("Bullets"))
+        scene = self._scene(project, BULLETS, [0.8, 2.6, 4.4, 6.2], [1.4] * 4)
+        items = bullets_data(project, scene, 8.0)["items"]
+        self.assertEqual([item["t"] for item in items], [2.45, 4.25, 6.05], "point k comes in on line k+1")
+        self.assertEqual(items[0]["off"], items[1]["t"])
+        self.assertEqual(items[1]["icon"], "puzzle", "icon aliases resolve")
+        self.assertNotIn("danger", " ".join(item["color"] for item in items), "default colours never use danger")
+        short = self._scene(project, {**BULLETS, "narration_lines": ["Three things."]}, [0.8], [1.0])
+        times = [item["t"] for item in bullets_data(project, short, 8.0)["items"]]
+        self.assertEqual(times[0], 0.65)
+        self.assertAlmostEqual(times[-1], 8.0 - 1.8, places=2, msg="with one line the points spread over the slide")
+
+    def test_short_narration_gets_a_minimum_length(self):
+        project = _STORE.load(_project("Minimum"))
+        scene = self._scene(project, {**DONUT, "narration_lines": None})
+        self.assertGreaterEqual(render_tools.plan_duration(project, scene), 3.0 + 0.8 * 4)
+        fixed = self._scene(project, {**DONUT, "narration_lines": None, "requested_duration_sec": 2.5})
+        self.assertEqual(render_tools.plan_duration(project, fixed), 2.5, "an explicit duration wins")
+
+    def test_chart_geometry_scales_values(self):
+        from demo_studio_mcp.slides_generic import chart_data, nice_max
+
+        self.assertEqual(nice_max(45.4), 50)
+        self.assertEqual(nice_max(0.9), 1.0)
+        project = _STORE.load(_project("Chart"))
+        data = chart_data(project, self._scene(project, CHART), 9.0)
+        geo, points = data["geo"], data["points"]
+        self.assertEqual(geo["zero"], geo["y_bot"])
+        heights = [geo["zero"] - point["y"] for point in points]
+        self.assertAlmostEqual(heights[0] / heights[2], 42 / 6, places=2)
+        self.assertEqual(points[0]["text"], "42 min")
+        self.assertEqual((data["pre"], data["suf"]), ("", " min"))
+        donut = chart_data(project, self._scene(project, DONUT), 9.0)
+        self.assertAlmostEqual(sum(point["share"] for point in donut["points"]), 1.0, places=4)
+        self.assertEqual(donut["points"][0]["pct"], "46%")
+        money = chart_data(project, self._scene(project, {**CHART, "unit": "$", "unit_position": "prefix", "decimals": 1}), 9.0)
+        self.assertEqual(money["points"][1]["text"], "$18.0")
+
+    def test_compare_marks_and_highlight(self):
+        from demo_studio_mcp.slides_generic import compare_data
+
+        project = _STORE.load(_project("Compare"))
+        data = compare_data(project, self._scene(project, COMPARE), 9.0)
+        self.assertEqual([cell["mark"] for cell in data["rows"][1]["cells"]], ["cross", "check"])
+        self.assertEqual(data["rows"][2]["cells"][0]["mark"], "half")
+        self.assertEqual(data["rows"][0]["cells"][0]["text"], "2 weeks")
+        self.assertGreater(data["highlight_t"], data["rows"][-1]["t"])
+
+    def test_code_highlighting_escapes_and_classifies(self):
+        from demo_studio_mcp.slides_generic import highlight_line
+
+        line = str(highlight_line('if x < 3: print("a<b")  # done', "python"))
+        self.assertIn('<span class="tk">if</span>', line)
+        self.assertIn("&lt;", line)
+        self.assertIn('<span class="ts">"a&lt;b"</span>', line)
+        self.assertIn('<span class="tc"># done</span>', line)
+        self.assertIn('<span class="tf">print</span>', line)
+        js = str(highlight_line("for (let i = n; i--; ) run(i)", "javascript"))
+        self.assertIn('<span class="tf">run</span>', js, "-- is not a comment outside SQL")
+        sql = str(highlight_line("select name from users order by name desc -- latest", "sql"))
+        self.assertIn('<span class="tk">desc</span>', sql, "SQL keywords match in any case")
+        self.assertIn('<span class="tc">-- latest</span>', sql)
+        self.assertNotIn("tk", str(highlight_line("DEFAULT_SIZE = 3", "python")), "SQL words are not Python keywords")
+
+    def test_code_steps_wait_for_the_typing_and_stack_notes_in_portrait(self):
+        from demo_studio_mcp.slides_generic import code_data, frame_of
+
+        project = _STORE.load(_project("Code"))
+        scene = self._scene(project, CODE, [0.8, 3.0, 5.0], [1.8, 1.6, 1.6])
+        data = code_data(project, scene, 8.0)
+        self.assertLessEqual(data["typing"], 0.8 + 0.95 * 1.8 - 0.5 + 0.001, "the typing ends with the first line")
+        self.assertGreaterEqual(data["steps"][0]["t"], data["t0"] + data["typing"])
+        self.assertEqual([step["lines"] for step in data["steps"]], [[3], [4]])
+        self.assertGreater(data["note_x"], data["win"]["x"] + data["win"]["w"], "notes sit beside the code in 16:9")
+        portrait = _STORE.load(_json_block(server.demo_create_project(name="Code tall", aspect_ratio="9:16"))["project_id"])
+        frame = frame_of(portrait)
+        self.assertEqual(frame.s, 1.5)
+        self.assertTrue(frame.narrow)
+        tall = code_data(portrait, self._scene(portrait, CODE, [0.8, 3.0, 5.0], [1.8, 1.6, 1.6]), 8.0)
+        self.assertEqual(tall["note_x"], tall["win"]["x"])
+        self.assertGreater(tall["steps"][0]["note_y"], tall["win"]["y"] + tall["win"]["h"], "notes go under the code in portrait")
+
+    def test_quote_words_light_in_order_and_emphasis_marks_words(self):
+        from demo_studio_mcp.slides_generic import quote_data
+
+        project = _STORE.load(_project("Quote"))
+        data = quote_data(project, self._scene(project, QUOTE, [0.8], [3.0]), 5.0)
+        self.assertEqual([word["w"] for word in data["words"] if word["em"]], ["40%"])
+        self.assertLess(data["w0"], data["w1"])
+        self.assertGreater(data["author_t"], data["w1"])
+
+    def test_tools_add_generic_scenes(self):
+        project_id = _project("Generic tools")
+        result = server.demo_add_chart_scene(project_id=project_id, title="Growth", points=json.dumps(CHART["points"]), kind="line", unit="%")
+        self.assertIn("scene added", result)
+        result = server.demo_add_compare_scene(project_id=project_id, title="Plans", columns=json.dumps(COMPARE["columns"]), rows=json.dumps(COMPARE["rows"]))
+        self.assertIn("scene added", result)
+        result = server.demo_add_code_scene(project_id=project_id, title="Code", code=CODE["code"], language="python", steps=json.dumps(CODE["steps"]))
+        self.assertIn("scene added", result)
+        result = server.demo_add_quote_scene(project_id=project_id, title="Quote", quote="Great.", author="Dana", emphasis='["Great"]')
+        self.assertIn("scene added", result)
+        result = server.demo_add_bullets_scene(project_id=project_id, title="Points", items='[{"text": "One"}, {"text": "Two", "icon": "nonsense"}]')
+        self.assertIn("nonsense", result, "unknown icons are reported")
+        types = [scene.type for scene in _STORE.load(project_id).scenes]
+        self.assertEqual(types, ["chart", "compare", "code", "quote", "bullets"])
+        self.assertIn("not valid JSON", server.demo_add_chart_scene(project_id=project_id, title="Bad", points="[oops"))
 
 
 class MusicBedTests(unittest.TestCase):

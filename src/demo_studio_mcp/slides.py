@@ -32,11 +32,18 @@ ICON_NAMES = (
     "check", "bolt", "robot", "headset", "calendar", "globe", "card", "code", "link", "layers", "cart",
     "cloud", "database", "chart", "gear", "rocket", "flag", "star", "target", "bell", "money", "phone",
     "mail", "api", "arrow", "clock", "grid", "trend-up", "trend-down", "box", "key",
+    "cross", "half", "play", "eye", "heart", "home", "truck", "idea", "puzzle", "wrench", "trophy", "pin",
+    "upload", "download", "refresh", "filter", "terminal", "brain", "quote",
 )
 ICON_ALIASES = {
     "person": "user", "people": "users", "shop": "cart", "sparkles": "spark", "sparkle": "spark",
     "document": "doc", "file": "doc", "settings": "gear", "dollar": "money", "message": "chat",
     "browser": "globe", "gateway": "shield", "function": "code", "queue": "layers", "cache": "bolt", "generic": "grid",
+    "x": "cross", "close": "cross", "no": "cross", "yes": "check", "partial": "half", "video": "play", "view": "eye",
+    "love": "heart", "house": "home", "delivery": "truck", "shipping": "truck", "lightbulb": "idea", "bulb": "idea",
+    "integration": "puzzle", "plugin": "puzzle", "tool": "wrench", "tools": "wrench", "award": "trophy", "win": "trophy",
+    "location": "pin", "map": "pin", "sync": "refresh", "cli": "terminal", "shell": "terminal", "ai": "brain",
+    "ml": "brain", "mobile": "phone", "email": "mail", "growth": "trend-up", "security": "shield", "speed": "bolt",
 }
 CYCLE = ("accent", "primary", "success", "warning", "secondary", "danger")
 
@@ -56,6 +63,8 @@ def unknown_icons(scene) -> list[str]:
     names += [step.icon for step in getattr(scene, "steps", []) or [] if hasattr(step, "icon")]
     names += [tile.icon for tile in getattr(scene, "tiles", []) or []]
     names += [chip.icon for chip in getattr(scene, "chips", []) or []]
+    if scene.type in ("bullets", "compare"):
+        names += [item.icon for item in getattr(scene, "items", None) or getattr(scene, "columns", None) or []]
     badge = getattr(scene, "badge", None)
     if badge is not None:
         names.append(badge.icon)
@@ -838,7 +847,12 @@ def render_payload(project: Project, scene, duration: float, has_video: bool, sp
         return process_data(project, scene, duration)
     if scene.type == "tiles":
         return tiles_data(project, scene, duration)
-    raise RuntimeError(f"{scene.type} has no slide template")
+    from demo_studio_mcp.slides_generic import generic_payload
+
+    data = generic_payload(project, scene, duration)
+    if data is None:
+        raise RuntimeError(f"{scene.type} has no slide template")
+    return data
 
 
 def json_markup(value: Any) -> Markup:

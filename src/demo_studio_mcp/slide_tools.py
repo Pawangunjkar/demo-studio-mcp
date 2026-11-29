@@ -3,7 +3,8 @@ Slide scene tools, scene duplication, and storyboard import/export for Demo Stud
 
 Author: Pawan Gunjkar (pawangunjkar@gmail.com)
 
-Slide scenes (hero, demo_split, story, timeline, process_kpi, tiles) and multi_clip take
+Slide scenes (hero, demo_split, story, timeline, process_kpi, tiles, bullets, compare, chart,
+quote, code) and multi_clip take
 nested JSON for cards, segments, and steps. Every add tool takes insert_at, and
 narration_lines turns on the per-line narration clock that anchors refer to.
 """
@@ -436,6 +437,206 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         return add_scene(store, project_id, payload, insert_at, extra)
 
     @mcp.tool(structured_output=False)
+    def demo_add_bullets_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide title.")],
+        items: Annotated[str, Field(description=(
+            'JSON list of 1-8 points: [{"text": "Set up in minutes", "sub": "No code, no install", "icon": "bolt", "color": null, "at": null}]. '
+            "sub, icon, colour, and anchor are optional. " + _COLORS + " " + _ANCHOR
+        ))],
+        style: Annotated[str, Field(description='"list" (icon or dot markers), "numbered" (01, 02, ...), or "cards" (a grid of cards).')] = "list",
+        image_path: Annotated[str | None, Field(description="Optional picture beside the points (screenshot, product shot, photo). It is copied into the project.")] = None,
+        image_side: Annotated[str, Field(description='"right" or "left" of the points.')] = "right",
+        dim_previous: Annotated[bool, Field(description="Dim each point once the next one comes in, so the current point stands out.")] = False,
+        subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
+        narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
+        narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
+        chapter: Annotated[str | None, Field(description=_CHAPTER)] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA)] = None,
+    ) -> str:
+        """
+        Add a key-points slide: points come in one by one as they are narrated (agenda, features, takeaways, steps).
+
+        Without anchors the last len(items) narration lines reveal the points in order; with fewer lines than
+        points they are spread over the narration.
+
+        Example:
+            demo_add_bullets_scene(project_id="acme-3f9a1c", title="What you get", style="numbered",
+                items='[{"text": "Set up in minutes"}, {"text": "Works with your stack"}, {"text": "Enterprise-grade security"}]',
+                narration_lines='["Here is what you get.", "Set up in minutes.", "It works with your stack.", "And it is secure."]')
+        """
+        try:
+            payload = {
+                "type": "bullets", "title": title, "items": json_list(items, "items"), "style": style,
+                "image_path": image_path, "image_side": image_side, "dim_previous": dim_previous,
+                "subtitle": subtitle, "chapter": chapter,
+                "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
+            }
+        except ValueError as exc:
+            return fmt_err(str(exc), "pass items as a JSON array")
+        return add_scene(store, project_id, payload, insert_at, extra)
+
+    @mcp.tool(structured_output=False)
+    def demo_add_compare_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide title.")],
+        columns: Annotated[str, Field(description=(
+            'JSON list of 2-3 columns: [{"title": "Before", "subtitle": "Manual", "icon": "clock", "color": "muted"}, {"title": "After", "icon": "bolt", "color": "primary"}]. '
+            + _COLORS
+        ))],
+        rows: Annotated[str, Field(description=(
+            'JSON list of 1-7 rows: [{"label": "Setup time", "cells": ["2 weeks", "10 minutes"], "at": null}]. One cell per column; '
+            '"yes", "no", and "partial" draw a check, cross, or half mark. ' + _ANCHOR
+        ))],
+        highlight: Annotated[int | None, Field(description="Index of the winning column; it glows once every row is in.")] = None,
+        subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
+        narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
+        narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
+        chapter: Annotated[str | None, Field(description=_CHAPTER)] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA)] = None,
+    ) -> str:
+        """
+        Add a comparison slide (before/after, us vs them, plan A/B/C): 2-3 columns, rows revealed as they are narrated.
+
+        Example:
+            demo_add_compare_scene(project_id="acme-3f9a1c", title="Before and after", highlight=1,
+                columns='[{"title": "Before", "icon": "clock"}, {"title": "With Acme", "icon": "bolt"}]',
+                rows='[{"label": "Setup", "cells": ["2 weeks", "10 minutes"]}, {"label": "Self-service", "cells": ["no", "yes"]}]',
+                narration_lines='["Setup took two weeks; now it takes ten minutes.", "And customers can serve themselves."]')
+        """
+        try:
+            payload = {
+                "type": "compare", "title": title, "columns": json_list(columns, "columns"), "rows": json_list(rows, "rows"),
+                "highlight": highlight, "subtitle": subtitle, "chapter": chapter,
+                "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
+            }
+        except ValueError as exc:
+            return fmt_err(str(exc), "pass columns and rows as JSON arrays")
+        return add_scene(store, project_id, payload, insert_at, extra)
+
+    @mcp.tool(structured_output=False)
+    def demo_add_chart_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide title.")],
+        points: Annotated[str, Field(description=(
+            'JSON list of 1-12 data points: [{"label": "Q1", "value": 120, "color": null, "at": null}]. '
+            + _COLORS + " " + _ANCHOR
+        ))],
+        kind: Annotated[str, Field(description='"column" (vertical bars), "bar" (horizontal bars), "line", or "donut" (shares, at most 8 points).')] = "column",
+        unit: Annotated[str, Field(description='Unit shown with each value, e.g. "%", "$", "ms", "k".')] = "",
+        unit_position: Annotated[str, Field(description='"suffix" (120 ms) or "prefix" ($120).')] = "suffix",
+        decimals: Annotated[int, Field(description="Decimal places, 0-2.")] = 0,
+        highlight: Annotated[int | None, Field(description="Index of the point to emphasise; it glows and the others dim after the last point.")] = None,
+        caption: Annotated[str | None, Field(description="Optional takeaway shown as a pill under the chart at the end.")] = None,
+        max_value: Annotated[float | None, Field(description="Top of the scale (default: a round number above the largest value).")] = None,
+        subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
+        narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
+        narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
+        chapter: Annotated[str | None, Field(description=_CHAPTER)] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA)] = None,
+    ) -> str:
+        """
+        Add an animated chart: columns or bars grow, a line draws, or a donut fills, point by point with the narration.
+
+        Values count up as they grow. Without anchors the points follow the last len(points) narration lines,
+        or are spread over the narration when there are fewer lines.
+
+        Example:
+            demo_add_chart_scene(project_id="acme-3f9a1c", title="Resolution time", kind="column", unit="min",
+                points='[{"label": "2023", "value": 42}, {"label": "2024", "value": 18}, {"label": "2025", "value": 6}]',
+                highlight=2, caption="7x faster in two years")
+        """
+        try:
+            payload = {
+                "type": "chart", "title": title, "points": json_list(points, "points"), "kind": kind, "unit": unit,
+                "unit_position": unit_position, "decimals": decimals, "highlight": highlight, "caption": caption,
+                "max_value": max_value, "subtitle": subtitle, "chapter": chapter,
+                "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
+            }
+        except ValueError as exc:
+            return fmt_err(str(exc), "pass points as a JSON array")
+        return add_scene(store, project_id, payload, insert_at, extra)
+
+    @mcp.tool(structured_output=False)
+    def demo_add_quote_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide title, e.g. \"What customers say\".")],
+        quote: Annotated[str, Field(description="The quote, up to 280 characters (without quotation marks).")],
+        author: Annotated[str | None, Field(description="Who said it.")] = None,
+        role: Annotated[str | None, Field(description="Role and company, e.g. \"CTO, Acme Corp\".")] = None,
+        image_path: Annotated[str | None, Field(description="Optional avatar or logo, drawn in a circle. It is copied into the project.")] = None,
+        emphasis: Annotated[str | None, Field(description='JSON list of up to 6 words or phrases from the quote to colour, e.g. ["cut costs by 40%"].')] = None,
+        subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
+        narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
+        narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
+        chapter: Annotated[str | None, Field(description=_CHAPTER)] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA)] = None,
+    ) -> str:
+        """
+        Add a quote or testimonial slide: the words light up in reading order with the narration, then the author appears.
+
+        Example:
+            demo_add_quote_scene(project_id="acme-3f9a1c", title="What customers say",
+                quote="We cut our support costs by 40% in the first quarter.", author="Dana Lee", role="COO, Northwind",
+                emphasis='["cut our support costs by 40%"]', narration_lines='["We cut our support costs by forty percent in the first quarter."]')
+        """
+        try:
+            payload = {
+                "type": "quote", "title": title, "quote": quote, "author": author, "role": role, "image_path": image_path,
+                "emphasis": json_list(emphasis, "emphasis"), "subtitle": subtitle, "chapter": chapter,
+                "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
+            }
+        except ValueError as exc:
+            return fmt_err(str(exc), "pass emphasis as a JSON array of strings")
+        return add_scene(store, project_id, payload, insert_at, extra)
+
+    @mcp.tool(structured_output=False)
+    def demo_add_code_scene(
+        project_id: Annotated[str, Field(description=_PROJECT)],
+        title: Annotated[str, Field(description="Slide title.")],
+        code: Annotated[str, Field(description="The code, at most 22 lines (split longer code over several scenes).")],
+        language: Annotated[str, Field(description='Language for highlighting and the window tab, e.g. "python", "javascript", "java", "sql", "bash".')] = "",
+        file_name: Annotated[str | None, Field(description='Name in the window tab, e.g. "app.py" (default: the language).')] = None,
+        typing: Annotated[bool, Field(description="Type the code in character by character; false shows it at once.")] = True,
+        typing_sec: Annotated[float | None, Field(description="How long the typing takes (default: about 0.02 s per character, at most 8 s).")] = None,
+        steps: Annotated[str | None, Field(description=(
+            'JSON list of up to 10 highlight steps: [{"lines": [3, 4], "note": "Authenticate once", "at": null}]. Lines are 1-based; '
+            "the rest of the code dims while a step is active, and its note appears beside the code. " + _ANCHOR
+        ))] = None,
+        subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
+        narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
+        narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
+        chapter: Annotated[str | None, Field(description=_CHAPTER)] = "auto",
+        insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA)] = None,
+    ) -> str:
+        """
+        Add a code walkthrough slide: an editor window types the code in, then highlights lines step by step with notes.
+
+        Without anchors each step follows one of the last len(steps) narration lines (never before the typing ends).
+
+        Example:
+            demo_add_code_scene(project_id="acme-3f9a1c", title="Three lines to integrate", language="python", file_name="app.py",
+                code="from acme import Client\\n\\nclient = Client(api_key=KEY)\\nclient.send(order)",
+                steps='[{"lines": [3], "note": "Authenticate once"}, {"lines": [4], "note": "Send the order"}]',
+                narration_lines='["Integration takes three lines.", "Create a client with your key.", "Then send the order."]')
+        """
+        try:
+            payload = {
+                "type": "code", "title": title, "code": code, "language": language, "file_name": file_name,
+                "typing": typing, "typing_sec": typing_sec, "steps": json_list(steps, "steps"),
+                "subtitle": subtitle, "chapter": chapter,
+                "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
+            }
+        except ValueError as exc:
+            return fmt_err(str(exc), "pass steps as a JSON array")
+        return add_scene(store, project_id, payload, insert_at, extra)
+
+    @mcp.tool(structured_output=False)
     def demo_add_multi_clip_scene(
         project_id: Annotated[str, Field(description=_PROJECT)],
         title: Annotated[str, Field(description="Scene title (not drawn).")],
@@ -640,6 +841,11 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
     _self.demo_add_timeline_scene = demo_add_timeline_scene
     _self.demo_add_process_kpi_scene = demo_add_process_kpi_scene
     _self.demo_add_tiles_scene = demo_add_tiles_scene
+    _self.demo_add_bullets_scene = demo_add_bullets_scene
+    _self.demo_add_compare_scene = demo_add_compare_scene
+    _self.demo_add_chart_scene = demo_add_chart_scene
+    _self.demo_add_quote_scene = demo_add_quote_scene
+    _self.demo_add_code_scene = demo_add_code_scene
     _self.demo_add_multi_clip_scene = demo_add_multi_clip_scene
     _self.demo_add_scene = demo_add_scene
     _self.demo_duplicate_scene = demo_duplicate_scene

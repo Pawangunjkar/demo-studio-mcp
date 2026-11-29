@@ -1,0 +1,180 @@
+{% extends "_slide_base.html.j2" %}
+{% block style %}
+  .plot { position: absolute; left: 0; top: 0; overflow: visible; }
+  .grid { stroke: color-mix(in srgb, var(--text) 12%, transparent); stroke-width: 1.5; stroke-dasharray: 6 8; }
+  .axis { stroke: color-mix(in srgb, var(--text) 30%, transparent); stroke-width: 2; }
+  .track { fill: color-mix(in srgb, var(--text) 6%, transparent); }
+  .vl { position: absolute; width: 260px; margin-left: -130px; text-align: center; font-size: 34px; white-space: nowrap; opacity: 0; }
+  .cl { position: absolute; text-align: center; font-size: 28px; font-weight: 500; color: var(--muted); white-space: nowrap; opacity: 0; }
+  .cl span { display: inline-block; }
+  .bl { position: absolute; display: flex; align-items: center; justify-content: flex-end; font-size: 30px; font-weight: 600; white-space: nowrap; opacity: 0; }
+  .bv { position: absolute; display: flex; align-items: center; font-size: 32px; white-space: nowrap; opacity: 0; }
+  .lg { position: absolute; display: flex; align-items: center; gap: 22px; opacity: 0; }
+  .lg .sw { width: 24px; height: 24px; border-radius: 7px; flex: none; }
+  .lg .l { font-size: 30px; font-weight: 500; white-space: nowrap; flex: none; }
+  .lg .sp { flex: 1; }
+  .lg .v { font-size: 30px; white-space: nowrap; }
+  .lg .p { font-size: 24px; color: var(--muted); width: 90px; text-align: right; }
+  .ctr { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .ctr .big { font-size: 76px; line-height: 1.05; }
+  .ctr .lab { font-size: 26px; color: var(--muted); white-space: nowrap; }
+  #cap { position: absolute; left: 0; display: flex; justify-content: center; }
+{% endblock %}
+{% block stage %}
+  {% set g = d.geo %}
+  {% set fr = d.frame %}
+  <div class="gz" style="width: {{ fr.vw }}px; height: {{ fr.vh }}px; transform: scale({{ fr.s }})">
+  <svg class="plot" width="{{ fr.vw }}" height="{{ fr.vh }}" viewBox="0 0 {{ fr.vw }} {{ fr.vh }}">
+    <defs>
+      {% for p in d.points %}
+      <linearGradient id="gr{{ loop.index0 }}" x1="0" y1="0" x2="{{ 1 if g.kind == 'bar' else 0 }}" y2="{{ 0 if g.kind == 'bar' else 1 }}">
+        <stop offset="0" style="stop-color: {{ p.color }}; stop-opacity: {{ 0.55 if g.kind == 'bar' else 1 }}"/>
+        <stop offset="1" style="stop-color: {{ p.color }}; stop-opacity: {{ 1 if g.kind == 'bar' else 0.5 }}"/>
+      </linearGradient>
+      {% endfor %}
+      <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" style="stop-color: var(--primary); stop-opacity: 0.32"/>
+        <stop offset="1" style="stop-color: var(--primary); stop-opacity: 0"/>
+      </linearGradient>
+      <clipPath id="reveal"><rect id="clipr" x="0" y="0" width="0" height="{{ fr.vh }}"/></clipPath>
+    </defs>
+    {% if g.kind in ("column", "line") %}
+      {% for y in g.grid %}<line class="grid" x1="{{ g.x0 - 40 }}" x2="{{ g.x1 }}" y1="{{ y }}" y2="{{ y }}"/>{% endfor %}
+      {% if g.kind == "column" %}
+        {% for p in d.points %}<rect id="r{{ loop.index0 }}" x="{{ p.cx - p.w / 2 }}" y="{{ g.zero }}" width="{{ p.w }}" height="0" rx="12" fill="url(#gr{{ loop.index0 }})"/>{% endfor %}
+      {% else %}
+        <polygon id="ar" clip-path="url(#reveal)" fill="url(#area)"
+          points="{{ d.points[0].cx }},{{ g.zero }} {% for p in d.points %}{{ p.cx }},{{ p.y }} {% endfor %}{{ d.points[-1].cx }},{{ g.zero }}"/>
+        {% for p in d.points %}{% if not loop.first %}{% set q = d.points[loop.index0 - 1] %}
+        <line id="sg{{ loop.index0 }}" x1="{{ q.cx }}" y1="{{ q.y }}" x2="{{ p.cx }}" y2="{{ p.y }}" style="stroke: var(--primary)" stroke-width="6" stroke-linecap="round"/>
+        {% endif %}{% endfor %}
+        {% for p in d.points %}<circle id="dt{{ loop.index0 }}" cx="{{ p.cx }}" cy="{{ p.y }}" r="13" style="fill: var(--bg); stroke: {{ p.color }}" stroke-width="6" opacity="0"/>{% endfor %}
+      {% endif %}
+      <line class="axis" x1="{{ g.x0 - 40 }}" x2="{{ g.x1 }}" y1="{{ g.zero }}" y2="{{ g.zero }}"/>
+    {% elif g.kind == "bar" %}
+      {% for p in d.points %}
+      <rect class="track" x="{{ g.x0 }}" y="{{ p.y }}" width="{{ g.x1 - g.x0 }}" height="{{ p.h }}" rx="{{ p.h / 2 }}"/>
+      <rect id="r{{ loop.index0 }}" x="{{ g.zero }}" y="{{ p.y }}" width="0" height="{{ p.h }}" rx="{{ p.h / 2 }}" fill="url(#gr{{ loop.index0 }})"/>
+      {% endfor %}
+      <line class="axis" x1="{{ g.zero }}" x2="{{ g.zero }}" y1="{{ d.points[0].y - 16 }}" y2="{{ d.points[-1].y + d.points[-1].h + 16 }}"/>
+    {% else %}
+      <circle cx="{{ g.cx }}" cy="{{ g.cy }}" r="{{ g.r }}" fill="none" style="stroke: color-mix(in srgb, var(--text) 7%, transparent)" stroke-width="{{ g.stroke }}"/>
+      {% for p in d.points %}
+      <circle id="r{{ loop.index0 }}" cx="{{ g.cx }}" cy="{{ g.cy }}" r="{{ g.r }}" fill="none" style="stroke: {{ p.color }}" stroke-width="{{ g.stroke }}"
+              stroke-dasharray="0 99999" transform="rotate(-90 {{ g.cx }} {{ g.cy }})"/>
+      {% endfor %}
+    {% endif %}
+  </svg>
+  {% if g.kind in ("column", "line") %}
+    {% set slot = (g.x1 - g.x0) / (d.points | length) %}
+    {% for p in d.points %}
+    <div class="vl hf" id="v{{ loop.index0 }}" style="left: {{ p.cx }}px; top: {{ p.y - (74 if g.kind == 'line' else 58) }}px; color: {{ p.color }}">{{ p.text }}</div>
+    <div class="cl" id="c{{ loop.index0 }}" style="left: {{ p.cx - slot / 2 }}px; width: {{ slot }}px; top: {{ g.y_bot + 20 }}px"><span class="fit" data-maxw="{{ slot - 16 }}">{{ p.label }}</span></div>
+    {% endfor %}
+  {% elif g.kind == "bar" %}
+    {% for p in d.points %}
+    <div class="bl" id="c{{ loop.index0 }}" style="left: {{ g.label_x }}px; width: {{ g.label_w }}px; top: {{ p.y }}px; height: {{ p.h }}px"><span class="fit" data-maxw="{{ g.label_w }}">{{ p.label }}</span></div>
+    <div class="bv hf" id="v{{ loop.index0 }}" style="left: {{ g.zero + 18 }}px; top: {{ p.y }}px; height: {{ p.h }}px; color: {{ p.color }}">{{ p.text }}</div>
+    {% endfor %}
+  {% else %}
+    <div class="ctr" style="left: {{ g.cx - g.r + g.stroke }}px; top: {{ g.cy - g.r + g.stroke }}px; width: {{ 2 * (g.r - g.stroke) }}px; height: {{ 2 * (g.r - g.stroke) }}px">
+      <div class="big hf grad" id="cb">&nbsp;</div>
+      <div class="lab fit" id="cl" data-maxw="{{ 2 * (g.r - g.stroke) - 20 }}">&nbsp;</div>
+    </div>
+    {% for p in d.points %}
+    <div class="lg" id="c{{ loop.index0 }}" style="left: {{ g.legend_x }}px; top: {{ g.legend_y + loop.index0 * g.legend_row }}px; width: {{ g.legend_w }}px; height: {{ g.legend_row }}px">
+      <div class="sw" style="background: {{ p.color }}"></div>
+      <div class="l fit" data-maxw="440">{{ p.label }}</div>
+      <div class="sp"></div>
+      <div class="v hf" id="v{{ loop.index0 }}">{{ p.text }}</div>
+      <div class="p">{{ p.pct }}</div>
+    </div>
+    {% endfor %}
+  {% endif %}
+  {% if d.caption %}
+  <div id="cap" style="top: {{ d.caption.y }}px; width: {{ fr.vw }}px" data-in="{{ d.caption.t }}" data-d="0.6" data-dy="16">
+    <div class="pill" style="--c: var(--accent)">{{ d.caption.text }}</div>
+  </div>
+  {% endif %}
+  </div>
+{% endblock %}
+{% block script %}
+    const G = DATA.geo;
+    const fmt = (v) => DATA.pre + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: DATA.decimals, maximumFractionDigits: DATA.decimals }) + DATA.suf;
+    const sign = (v) => (v < 0 ? "-" : "");
+    UPDATERS.push((t) => {
+      const lit = DATA.highlight === null ? 0 : prog(t, DATA.highlight_t, 0.7);
+      const dimOf = (i) => (DATA.highlight === null || i === DATA.highlight ? 1 : lerp(1, 0.4, lit));
+      const glowOf = (i, color) => (i === DATA.highlight && lit > 0 ? "drop-shadow(0 0 " + (22 * lit).toFixed(1) + "px " + color + ")" : "none");
+      let revealX = G.x0 || 0, current = -1;
+      DATA.points.forEach((p, i) => {
+        const grow = prog(t, p.t, 0.9);
+        const shown = prog(t, p.t, 0.5);
+        const value = $("#v" + i), label = $("#c" + i);
+        if (shown > 0) current = i;
+        if (G.kind === "column") {
+          const r = $("#r" + i);
+          const h = Math.abs(p.y - G.zero) * grow;
+          r.setAttribute("y", (p.value >= 0 ? G.zero - h : G.zero).toFixed(2));
+          r.setAttribute("height", h.toFixed(2));
+          r.style.opacity = dimOf(i);
+          r.style.filter = glowOf(i, p.color);
+          value.style.top = (p.value >= 0 ? G.zero - h - 58 : G.zero + h + 10).toFixed(1) + "px";
+        } else if (G.kind === "line") {
+          const draw = i === 0 ? 1 : prog(t, p.t - 0.45, 0.6);
+          if (i > 0) {
+            const q = DATA.points[i - 1], seg = $("#sg" + i);
+            const len = Math.hypot(p.cx - q.cx, p.y - q.y);
+            seg.setAttribute("stroke-dasharray", len.toFixed(2) + " " + (len + 10).toFixed(2));
+            seg.setAttribute("stroke-dashoffset", (len * (1 - draw)).toFixed(2));
+            seg.style.opacity = draw > 0 ? 1 : 0;
+            if (draw > 0) revealX = lerp(q.cx, p.cx, draw);
+          } else if (shown > 0) {
+            revealX = p.cx;
+          }
+          const dot = $("#dt" + i);
+          dot.setAttribute("opacity", (shown * dimOf(i)).toFixed(3));
+          dot.setAttribute("r", (13 * lerp(0.4, 1, shown) * (1 + 0.35 * (i === DATA.highlight ? lit : 0))).toFixed(2));
+          dot.style.filter = glowOf(i, p.color);
+        } else if (G.kind === "bar") {
+          const r = $("#r" + i);
+          const w = Math.abs(p.x - G.zero) * grow;
+          r.setAttribute("x", (p.value >= 0 ? G.zero : G.zero - w).toFixed(2));
+          r.setAttribute("width", w.toFixed(2));
+          r.style.opacity = dimOf(i);
+          r.style.filter = glowOf(i, p.color);
+          value.style.left = (p.value >= 0 ? G.zero + w + 20 : G.zero - w - 20 - value.offsetWidth).toFixed(1) + "px";
+        } else {
+          const r = $("#r" + i);
+          const C = 2 * Math.PI * G.r;
+          const gap = DATA.points.length > 1 ? Math.min(6, p.share * C * 0.3) : 0;
+          const len = Math.max(0, p.share * C * grow - gap);
+          r.setAttribute("stroke-dasharray", len.toFixed(2) + " " + (C + 10).toFixed(2));
+          r.setAttribute("stroke-dashoffset", (-p.from * C).toFixed(2));
+          r.setAttribute("stroke-width", (G.stroke * (1 + 0.22 * (i === DATA.highlight ? lit : 0))).toFixed(2));
+          r.style.opacity = dimOf(i);
+        }
+        if (G.kind !== "donut") value.textContent = sign(p.value) + fmt(p.value * grow);
+        value.style.opacity = (shown * dimOf(i)).toFixed(3);
+        label.style.opacity = (shown * (G.kind === "donut" ? dimOf(i) : Math.max(0.6, dimOf(i)))).toFixed(3);
+        label.style.transform = G.kind === "donut" ? "translateX(" + (24 * (1 - shown)).toFixed(2) + "px)" : "";
+      });
+      if (G.kind === "line") {
+        $("#clipr").setAttribute("x", G.x0 - 40);
+        $("#clipr").setAttribute("width", Math.max(0, revealX - G.x0 + 40).toFixed(1));
+      }
+      if (G.kind === "donut") {
+        const focus = lit > 0.5 ? DATA.highlight : current;
+        const big = $("#cb"), lab = $("#cl");
+        if (focus >= 0) {
+          const p = DATA.points[focus];
+          if (big.dataset.i !== String(focus)) { big.textContent = p.pct; lab.textContent = p.label; big.dataset.i = String(focus); }
+          const pulse = focus === DATA.highlight && lit > 0.5 ? prog(t, DATA.highlight_t, 0.5) : prog(t, p.t, 0.5);
+          big.parentElement.style.opacity = lerp(0.2, 1, pulse).toFixed(3);
+          big.style.transform = "scale(" + lerp(0.86, 1, pulse).toFixed(3) + ")";
+        } else {
+          big.parentElement.style.opacity = 0;
+        }
+      }
+    });
+{% endblock %}

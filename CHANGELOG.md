@@ -43,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Video clips: `original_audio_volume` and `audio_fade_out_sec` for a kept original soundtrack (e.g. a music intro).
 - **Focus zoom in demo_split segments.** `focus: {"box", "at_frac", "zoom_max", "zoom_sec", "color"}` plays the segment in the first `at_frac` of its slot, freezes on the last frame (cut from the underlay, so the page zooms identical pixels), zooms into the box with a 10% margin, and fades in a glowing outline in the card's colour.
 - **`demo_add_tiles_scene`**: a value slide of 2-6 icon tiles that light up one at a time with the narration, the others dimmed.
+- **General-purpose slide templates**, so any kind of video (product demo, tutorial, data report, launch, exec update) can be built from slides:
+  - `demo_add_bullets_scene`: key points as an icon list, a numbered list, or a card grid, optionally beside a picture, revealed one by one (`dim_previous` keeps the current point in focus).
+  - `demo_add_compare_scene`: 2-3 columns with rows revealed per sentence, check/cross/half marks for `yes`/`no`/`partial`, and a winning column that glows.
+  - `demo_add_chart_scene`: animated column, bar, line, and donut charts with count-up values, units (prefix or suffix), decimals, a highlighted point, and a takeaway caption.
+  - `demo_add_quote_scene`: a testimonial whose words light up in reading order, with emphasised phrases and an author avatar or logo.
+  - `demo_add_code_scene`: an editor window with syntax highlighting (Python, JavaScript/TypeScript, Java, Go, SQL, shell, …), typed-in code, and line-highlight steps with notes.
+- These five lay out for portrait (`9:16`, ×1.5) and square (`1:1`, ×1.25) output on a scaled virtual stage, stacking side-by-side parts vertically, and get a minimum length so every item has time to land when the narration is short.
+- 19 more slide icons (`cross`, `half`, `play`, `eye`, `heart`, `home`, `truck`, `idea`, `puzzle`, `wrench`, `trophy`, `pin`, `upload`, `download`, `refresh`, `filter`, `terminal`, `brain`, `quote`) and aliases such as `ai`, `integration`, `security`, `growth`, `delivery`.
+- `.pptx` export writes the text of the new slides (points, comparison rows, chart values, quote, code) when slides are exported without Chromium.
 - **Built-in music bed**: `bg_music_path="builtin:ambient"` synthesises a soft chord pad with ffmpeg (cached per length, no file or extra package). `demo_render_project` takes `music_volume` and `music_start_sec`; music now fades in (2.5 s) and out (3 s), and by default waits for an opening video clip that plays its own sound.
 - Slide pages wait for their images to decode before the first frame is captured.
 - **Theme engine.** 25 built-in themes (the original four keep their exact colours), plus generated themes from any colour (`gen-<rrggbb>[-dark|-light][-harmony][-backdrop]`) or mood (`mood-calm`, `mood-technical`, …) with WCAG contrast nudging, and custom JSON themes saved under `DEMO_STUDIO_HOME/themes` or shared through `DEMO_STUDIO_THEMES_DIR`. Unknown names suggest the closest match.

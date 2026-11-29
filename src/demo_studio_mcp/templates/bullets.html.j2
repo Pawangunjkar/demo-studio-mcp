@@ -1,0 +1,81 @@
+{% extends "_slide_base.html.j2" %}
+{% block style %}
+  .bl { position: absolute; display: flex; align-items: center; gap: 34px; opacity: 0; }
+  .bl .tile { width: 84px; height: 84px; }
+  .bl .dot { width: 22px; height: 22px; margin: 0 31px; border-radius: 50%; flex: none; background: var(--c);
+    box-shadow: 0 0 18px 4px color-mix(in srgb, var(--c) 45%, transparent); }
+  .bl .no { width: 84px; flex: none; text-align: center; font-size: 54px; line-height: 1; }
+  .bl .txt { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .bl .t { line-height: 1.2; white-space: nowrap; }
+  .bl .x { font-size: 27px; font-weight: 400; line-height: 1.3; color: var(--muted); max-height: 2.6em; overflow: hidden; }
+  .bc { opacity: 0; }
+  .bc .bar { opacity: 0; }
+  .bc .in { position: absolute; inset: 0; padding: 30px 34px; display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+  .bc .row { display: flex; align-items: center; gap: 20px; }
+  .bc .tile { width: 72px; height: 72px; }
+  .bc .tile .n { font-size: 28px; }
+  .bc .t { line-height: 1.2; white-space: nowrap; }
+  .bc .x { font-size: 25px; line-height: 1.35; color: var(--muted); max-height: 4.05em; overflow: hidden; }
+  .pic { overflow: hidden; opacity: 0; }
+  .pic img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+{% endblock %}
+{% block stage %}
+  <div class="gz" style="width: {{ d.frame.vw }}px; height: {{ d.frame.vh }}px; transform: scale({{ d.frame.s }})">
+  {% if d.image %}
+  <div class="card pic" id="pic" data-name="image" style="left: {{ d.image.x }}px; top: {{ d.image.y }}px; width: {{ d.image.w }}px; height: {{ d.image.h }}px">
+    <img src="{{ d.image.src }}" alt="">
+  </div>
+  {% endif %}
+  {% for c in d["items"] %}
+  {% if d.style == "cards" %}
+  <div class="card bc" id="b{{ loop.index0 }}" data-name="{{ c.text }}"
+       style="left: {{ c.x }}px; top: {{ c.y }}px; width: {{ c.w }}px; height: {{ c.h }}px; --c: {{ c.color }}">
+    <div class="glow"></div>
+    <div class="bar"></div>
+    <div class="in">
+      <div class="row">
+        <div class="tile">{% if c.icon %}<svg class="ic"><use href="#i-{{ c.icon }}"/></svg>{% else %}<span class="n hf">{{ "%02d" % loop.index }}</span>{% endif %}</div>
+        <div class="t hf fit" data-maxw="{{ c.w - 68 - 92 }}" style="font-size: {{ d.size }}px">{{ c.text }}</div>
+      </div>
+      {% if c.sub %}<div class="x">{{ c.sub }}</div>{% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="bl" id="b{{ loop.index0 }}" style="left: {{ c.x }}px; top: {{ c.y }}px; width: {{ c.w }}px; height: {{ c.h }}px; --c: {{ c.color }}">
+    {% if c.num %}<div class="no hf grad">{{ c.num }}</div>
+    {% elif c.icon %}<div class="tile mk"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>
+    {% else %}<div class="dot mk"></div>{% endif %}
+    <div class="txt">
+      <div class="t hf fit" data-maxw="{{ c.w - 130 }}" style="font-size: {{ d.size }}px">{{ c.text }}</div>
+      {% if c.sub %}<div class="x" style="max-width: {{ c.w - 130 }}px">{{ c.sub }}</div>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+  {% endfor %}
+  </div>
+{% endblock %}
+{% block script %}
+    UPDATERS.push((t) => {
+      const cards = DATA.style === "cards";
+      DATA.items.forEach((c, i) => {
+        const el = $("#b" + i);
+        const shown = prog(t, c.t, 0.6);
+        const active = t < c.off ? shown : 1 - prog(t, c.off, 0.45);
+        const dim = DATA.dim ? lerp(1, 0.42, prog(t, c.off, 0.5)) : 1;
+        el.style.opacity = (shown * dim).toFixed(3);
+        el.style.transform = cards
+          ? "translateY(" + (28 * (1 - shown)).toFixed(2) + "px)"
+          : "translateX(" + (-34 * (1 - shown)).toFixed(2) + "px)";
+        const glow = $(".glow", el), bar = $(".bar", el), mark = $(".mk", el);
+        if (glow) glow.style.opacity = active.toFixed(3);
+        if (bar) bar.style.opacity = active.toFixed(3);
+        if (mark) mark.style.boxShadow = "0 0 " + (34 * active).toFixed(1) + "px " + (4 * active).toFixed(1) + "px color-mix(in srgb, var(--c) 50%, transparent)";
+      });
+      if (DATA.image) {
+        const a = prog(t, DATA.image.t, 0.9);
+        const pic = $("#pic");
+        pic.style.opacity = a.toFixed(3);
+        $("img", pic).style.transform = "scale(" + lerp(1.06, 1, a).toFixed(4) + ")";
+      }
+    });
+{% endblock %}

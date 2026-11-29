@@ -858,13 +858,176 @@ class TilesScene(SceneBase, SlideHeader):
         return self
 
 
-SLIDE_TYPES = ("demo_split", "story", "timeline", "process_kpi", "tiles")
+class Bullet(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    text: str = Field(min_length=1, max_length=90)
+    sub: str | None = Field(default=None, max_length=120)
+    icon: str | None = None
+    color: ColorRef | None = None
+    at: StepAt | None = None
+
+
+class BulletsScene(SceneBase, SlideHeader):
+    """Key points revealed one by one as they are narrated: a numbered or icon list, or a grid of cards.
+
+    image_path puts a picture (screenshot, product shot, photo) beside the list.
+    """
+
+    type: Literal["bullets"] = "bullets"
+    items: list[Bullet] = Field(min_length=1, max_length=8)
+    style: Literal["list", "numbered", "cards"] = "list"
+    image_path: str | None = None
+    image_side: Literal["left", "right"] = "right"
+    dim_previous: bool = False
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_backdrop(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        return self
+
+
+class CompareRow(BaseModel):
+    """One row of a comparison. Each cell is text, or "yes"/"no"/"partial" for a check, cross, or half mark."""
+
+    model_config = {"extra": "forbid"}
+
+    label: str = Field(min_length=1, max_length=48)
+    cells: list[str] = Field(min_length=1, max_length=3)
+    at: StepAt | None = None
+
+
+class CompareColumn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=36)
+    subtitle: str | None = Field(default=None, max_length=60)
+    icon: str | None = None
+    color: ColorRef | None = None
+
+
+class CompareScene(SceneBase, SlideHeader):
+    """Side-by-side comparison (before/after, us vs them, plan A/B/C): 2-3 columns, rows revealed per sentence.
+
+    highlight is the winning column index; it glows once all rows are in.
+    """
+
+    type: Literal["compare"] = "compare"
+    columns: list[CompareColumn] = Field(min_length=2, max_length=3)
+    rows: list[CompareRow] = Field(min_length=1, max_length=7)
+    highlight: int | None = Field(default=None, ge=0, le=2)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def cells_match_columns(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        for row in self.rows:
+            if len(row.cells) != len(self.columns):
+                raise ValueError(f"row {row.label!r} has {len(row.cells)} cells but there are {len(self.columns)} columns")
+        if self.highlight is not None and self.highlight >= len(self.columns):
+            raise ValueError("highlight is a column index")
+        return self
+
+
+class ChartPoint(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    label: str = Field(min_length=1, max_length=24)
+    value: float
+    color: ColorRef | None = None
+    at: StepAt | None = None
+
+
+class ChartScene(SceneBase, SlideHeader):
+    """An animated chart: bars or columns grow, a line draws, or a donut fills, point by point with the narration.
+
+    highlight is the index of the point to emphasise (the others dim once it lights).
+    """
+
+    type: Literal["chart"] = "chart"
+    kind: Literal["bar", "column", "line", "donut"] = "column"
+    points: list[ChartPoint] = Field(min_length=1, max_length=12)
+    unit: str = Field(default="", max_length=8)
+    unit_position: Literal["prefix", "suffix"] = "suffix"
+    decimals: int = Field(default=0, ge=0, le=2)
+    highlight: int | None = Field(default=None, ge=0, le=11)
+    caption: str | None = Field(default=None, max_length=90)
+    max_value: float | None = Field(default=None, gt=0)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_chart(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        if self.highlight is not None and self.highlight >= len(self.points):
+            raise ValueError("highlight is a point index")
+        if self.kind == "donut" and any(point.value < 0 for point in self.points):
+            raise ValueError("donut values must not be negative")
+        if self.kind == "donut" and len(self.points) > 8:
+            raise ValueError("a donut takes at most 8 points")
+        return self
+
+
+class QuoteScene(SceneBase, SlideHeader):
+    """A large quote or testimonial with author, role, and an optional avatar or logo (image_path)."""
+
+    type: Literal["quote"] = "quote"
+    quote: str = Field(min_length=1, max_length=280)
+    author: str | None = Field(default=None, max_length=60)
+    role: str | None = Field(default=None, max_length=80)
+    image_path: str | None = None
+    emphasis: list[str] = Field(default_factory=list, max_length=6)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_backdrop(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        return self
+
+
+class CodeStep(BaseModel):
+    """Highlight lines (1-based, e.g. [3, 4]) from an anchor, with an optional note beside the code."""
+
+    model_config = {"extra": "forbid"}
+
+    lines: list[int] = Field(min_length=1, max_length=40)
+    note: str | None = Field(default=None, max_length=90)
+    at: StepAt | None = None
+
+
+class CodeScene(SceneBase, SlideHeader):
+    """A code editor window: the code types in (or appears), then lines are highlighted with notes per step."""
+
+    type: Literal["code"] = "code"
+    code: str = Field(min_length=1, max_length=4000)
+    language: str = Field(default="", max_length=20)
+    file_name: str | None = Field(default=None, max_length=60)
+    typing: bool = True
+    typing_sec: float | None = Field(default=None, gt=0, le=60)
+    steps: list[CodeStep] = Field(default_factory=list, max_length=10)
+    backdrop: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def valid_code(self):
+        check_partial(Backdrop, self.backdrop, "backdrop")
+        count = len(self.code.splitlines())
+        if count > 22:
+            raise ValueError(f"the code has {count} lines; at most 22 fit on a slide, so split it into two scenes")
+        for step in self.steps:
+            bad = [line for line in step.lines if line < 1 or line > count]
+            if bad:
+                raise ValueError(f"code step lines {bad} are outside 1-{count}")
+        return self
+
+
+SLIDE_TYPES = ("demo_split", "story", "timeline", "process_kpi", "tiles", "bullets", "compare", "chart", "quote", "code")
 PAGE_TYPES = ("hero", *SLIDE_TYPES)
 
 Scene = Annotated[
     Union[
         TitleScene, SummaryScene, FlowScene, ScreenshotScene, VideoClipScene, WebRecordingScene,
         HeroScene, DemoSplitScene, MultiClipScene, StoryScene, TimelineScene, ProcessKpiScene, TilesScene,
+        BulletsScene, CompareScene, ChartScene, QuoteScene, CodeScene,
     ],
     Field(discriminator="type"),
 ]
@@ -942,6 +1105,11 @@ def parse_scene(data: dict[str, Any]) -> Scene:
         "timeline": TimelineScene,
         "process_kpi": ProcessKpiScene,
         "tiles": TilesScene,
+        "bullets": BulletsScene,
+        "compare": CompareScene,
+        "chart": ChartScene,
+        "quote": QuoteScene,
+        "code": CodeScene,
     }.get(scene_type)
     if model is None:
         raise ValueError(f"unknown scene type {scene_type!r}")

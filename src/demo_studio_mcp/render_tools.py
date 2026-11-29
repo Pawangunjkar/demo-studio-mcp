@@ -589,6 +589,10 @@ def clip_speed(project: Project, scene: VideoClipScene, audio: float | None = No
 
 def plan_duration(project: Project, scene) -> float:
     base = _planned_without_footage(project, scene)
+    if not getattr(scene, "requested_duration_sec", None):
+        from demo_studio_mcp.slides_generic import reveal_minimum
+
+        base = max(base, reveal_minimum(scene))
     if isinstance(scene, VideoClipScene):
         raw = clip_source_seconds(project, scene)
         if raw:

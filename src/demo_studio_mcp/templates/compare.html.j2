@@ -1,0 +1,90 @@
+{% extends "_slide_base.html.j2" %}
+{% block style %}
+  .cc { opacity: 0; }
+  .cc .bar { opacity: 0; }
+  .cc .head { position: absolute; left: 20px; right: 20px; top: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  .cc .hrow { display: flex; align-items: center; gap: 16px; max-width: 100%; }
+  .cc .tile { width: 56px; height: 56px; }
+  .cc .t { font-size: 36px; line-height: 1.2; white-space: nowrap; }
+  .cc .s { font-size: 22px; color: var(--muted); white-space: nowrap; }
+  .cc .cell { position: absolute; left: 20px; right: 20px; display: flex; align-items: center; justify-content: center; opacity: 0; }
+  .cc .cell .v { font-size: 28px; font-weight: 600; white-space: nowrap; }
+  .mark { width: 50px; height: 50px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--m);
+    background: color-mix(in srgb, var(--m) 16%, transparent); border: 2px solid color-mix(in srgb, var(--m) 70%, transparent); }
+  .mark .ic { width: 60%; height: 60%; stroke-width: 2.6; }
+  .rl { position: absolute; display: flex; align-items: center; opacity: 0; }
+  .rl .l { font-size: 30px; font-weight: 600; white-space: nowrap; }
+  .sep { position: absolute; height: 1px; background: color-mix(in srgb, var(--text) 10%, transparent); opacity: 0; }
+  #band { position: absolute; border-radius: 14px; background: color-mix(in srgb, var(--accent) 9%, transparent); opacity: 0; }
+{% endblock %}
+{% block stage %}
+  <div class="gz" style="width: {{ d.frame.vw }}px; height: {{ d.frame.vh }}px; transform: scale({{ d.frame.s }})">
+  <div id="band" style="left: {{ d.label_x - 24 }}px; width: {{ d.width + 48 }}px; height: {{ d.row_h }}px"></div>
+  {% for r in d.rows %}
+  <div class="sep" id="sp{{ loop.index0 }}" style="left: {{ d.label_x }}px; width: {{ d.width }}px; top: {{ r.y }}px"></div>
+  <div class="rl" id="rl{{ loop.index0 }}" style="left: {{ d.label_x }}px; top: {{ r.y }}px; width: {{ d.label_w }}px; height: {{ d.row_h }}px">
+    <div class="l fit" data-maxw="{{ d.label_w - 10 }}">{{ r.label }}</div>
+  </div>
+  {% endfor %}
+  {% for c in d.columns %}
+  {% set ci = loop.index0 %}
+  <div class="card cc" id="cc{{ ci }}" data-name="{{ c.title }}"
+       style="left: {{ c.x }}px; top: {{ d.y0 }}px; width: {{ c.w }}px; height: {{ d.table_h }}px; --c: {{ c.color }}">
+    <div class="glow"></div>
+    <div class="bar"></div>
+    <div class="head" style="height: {{ d.head_h }}px">
+      <div class="hrow">
+        {% if c.icon %}<div class="tile"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>{% endif %}
+        <div class="t hf fit" data-maxw="{{ c.w - 40 - (72 if c.icon else 0) }}">{{ c.title }}</div>
+      </div>
+      {% if c.subtitle %}<div class="s fit" data-maxw="{{ c.w - 40 }}">{{ c.subtitle }}</div>{% endif %}
+    </div>
+    {% for r in d.rows %}
+    {% set cell = r.cells[ci] %}
+    <div class="cell" data-row="{{ loop.index0 }}" style="top: {{ r.y - d.y0 }}px; height: {{ d.row_h }}px">
+      {% if cell.mark %}
+      <div class="mark" style="--m: var(--{{ {'check': 'success', 'cross': 'danger', 'half': 'warning'}[cell.mark] }})"><svg class="ic"><use href="#i-{{ cell.mark }}"/></svg></div>
+      {% else %}
+      <div class="v fit" data-maxw="{{ c.w - 40 }}">{{ cell.text }}</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  </div>
+{% endblock %}
+{% block script %}
+    UPDATERS.push((t) => {
+      const win = DATA.highlight, winT = DATA.highlight_t;
+      const lit = win === null ? 0 : prog(t, winT, 0.7);
+      DATA.columns.forEach((c, i) => {
+        const el = $("#cc" + i);
+        const a = prog(t, c.t, 0.6);
+        const glow = i === win ? lit : 0;
+        el.style.opacity = (a * (i === win || win === null ? 1 : lerp(1, 0.72, lit))).toFixed(3);
+        el.style.transform = "translateY(" + (24 * (1 - a)).toFixed(2) + "px) scale(" + (1 + 0.015 * glow).toFixed(4) + ")";
+        $(".glow", el).style.opacity = glow.toFixed(3);
+        $(".bar", el).style.opacity = glow.toFixed(3);
+        $$(".cell", el).forEach((cell) => {
+          const r = DATA.rows[+cell.dataset.row];
+          const p = prog(t, r.t + 0.12 * i, 0.5);
+          cell.style.opacity = p.toFixed(3);
+          cell.style.transform = "scale(" + lerp(0.6, 1, p).toFixed(3) + ")";
+        });
+      });
+      let band = 0, bandY = DATA.rows.length ? DATA.rows[0].y : 0;
+      DATA.rows.forEach((r, i) => {
+        const a = prog(t, r.t, 0.5);
+        $("#rl" + i).style.opacity = a.toFixed(3);
+        $("#rl" + i).style.transform = "translateX(" + (-26 * (1 - a)).toFixed(2) + "px)";
+        $("#sp" + i).style.opacity = (i === 0 ? 0 : a).toFixed(3);
+        const next = i + 1 < DATA.rows.length ? DATA.rows[i + 1].t : (winT === null ? DURATION + 1 : winT);
+        if (t >= r.t) {
+          band = (i === 0 ? a : 1) * (1 - prog(t, next, 0.4));
+          bandY = i === 0 ? r.y : lerp(DATA.rows[i - 1].y, r.y, a);
+        }
+      });
+      $("#band").style.opacity = band.toFixed(3);
+      $("#band").style.top = bandY + "px";
+    });
+{% endblock %}
