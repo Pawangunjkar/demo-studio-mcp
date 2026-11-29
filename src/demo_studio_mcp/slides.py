@@ -65,6 +65,8 @@ def unknown_icons(scene) -> list[str]:
     names += [chip.icon for chip in getattr(scene, "chips", []) or []]
     if scene.type in ("bullets", "compare"):
         names += [item.icon for item in getattr(scene, "items", None) or getattr(scene, "columns", None) or []]
+    if scene.type == "story" and scene.zoom is not None:
+        names += [item.icon for item in scene.zoom.items]
     badge = getattr(scene, "badge", None)
     if badge is not None:
         names.append(badge.icon)
@@ -562,6 +564,9 @@ def story_data(project: Project, scene, duration: float) -> dict[str, Any]:
         "y": cy + 347,
         "windows": banner_windows,
     }
+    zoom = story_zoom(clock, scene, boxes, step_times, design_h, cy, duration)
+    if zoom:
+        focus[scene.zoom.card].append([zoom["t"], zoom["out"] if zoom["out"] is not None else duration + 1])
     return {
         "cards": cards,
         "lanes": lanes,
@@ -571,6 +576,67 @@ def story_data(project: Project, scene, duration: float) -> dict[str, Any]:
         "counters": counter_data,
         "bubbles": bubbles,
         "banner": banner,
+        "zoom": zoom,
+    }
+
+
+ZOOM_SEC = 0.9
+ZOOM_ITEM_CYCLE = ("primary", "accent", "secondary", "success")
+
+
+def story_zoom(clock: Clock, scene, boxes: dict[str, dict[str, Any]], step_times: list[float], design_h: int, cy: float, duration: float) -> dict[str, Any] | None:
+    """Camera transform into the zoom card (design px, origin top-left) and the detail panel beside it."""
+    zoom = scene.zoom
+    if zoom is None:
+        return None
+    box = boxes[zoom.card]
+    count = len(zoom.items)
+    card_cx, card_cy = box["x"] + box["w"] / 2, box["y"] + box["h"] / 2
+    side = zoom.side if zoom.side != "auto" else ("left" if card_cx > DESIGN_W * 0.6 else "right")
+    scale = min(zoom.scale, (design_h - 260) / box["h"], 820 / box["w"])
+    scale = max(1.0, scale)
+    target_x = 560 if side == "right" else DESIGN_W - 560
+    shift = (design_h - 1080) / 2
+    if clock.lines >= count + 1:
+        start = clock.line(clock.lines - count - 1, offset=-0.1)
+    else:
+        start = duration * 0.45
+    start = max(start, (max(step_times) + 1.2) if step_times else 0.6)
+    t = clock.at(zoom.at, round(min(start, max(0.6, duration - 1.5)), 3))
+    out = clock.at(zoom.out_at, None) if zoom.out_at else None
+    end = out if out is not None else duration
+    items = []
+    first = t + ZOOM_SEC + 0.2
+    for index, item in enumerate(zoom.items):
+        line = clock.lines - count + index
+        if clock.lines >= count + 1 and clock.line(line, offset=-0.15) >= first + 0.3 * index:
+            default = clock.line(line, offset=-0.15)
+        else:
+            span = max(0.0, end - 1.2 - first)
+            default = first + (span * index / (count - 1) if count > 1 else 0.0)
+        items.append({
+            "title": item.title,
+            "text": item.text or "",
+            "icon": icon_name(item.icon or "spark"),
+            "color": css_color(item.color, ZOOM_ITEM_CYCLE[index % len(ZOOM_ITEM_CYCLE)]),
+            "t": clock.at(item.at, round(default, 3)),
+        })
+    for index, item in enumerate(items):
+        item["off"] = items[index + 1]["t"] if index + 1 < len(items) else end + 1
+    panel_x = 1010 if side == "right" else 90
+    return {
+        "card": zoom.card,
+        "t": t,
+        "out": out,
+        "dur": ZOOM_SEC,
+        "scale": round(scale, 4),
+        "tx": round(target_x - scale * card_cx, 2),
+        "ty": round(cy - scale * card_cy, 2),
+        "side": side,
+        "tag": zoom.tag or "",
+        "heading": zoom.heading or "",
+        "items": items,
+        "panel": {"x": panel_x, "w": 820, "top": round(236 + shift), "item_top": round(336 + shift), "item_h": 132, "item_gap": 26},
     }
 
 

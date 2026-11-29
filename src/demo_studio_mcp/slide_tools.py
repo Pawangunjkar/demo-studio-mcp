@@ -301,6 +301,12 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         bubbles: Annotated[str | None, Field(description='JSON list of speech bubbles: [{"id": "q", "text": "“Has my bill gone up?”", "card": "cust", "position": "above", "color": "accent"}]. Shown and hidden by steps.')] = None,
         counters: Annotated[str | None, Field(description='JSON list of counting pills above a link: [{"id": "calls", "template": "{n} Classic calls", "final_text": "7–8 Classic calls", "link": "l3"}]. Bursts with counter=id add to it.')] = None,
         banner: Annotated[str | None, Field(description='JSON list of takeaway chips shown at the bottom: [{"text": "One question", "color": "accent"}]. Appears on the last line, or when a step shows "banner".')] = None,
+        zoom: Annotated[str | None, Field(description=(
+            'JSON camera zoom into one card with a detail panel: {"card": "core", "tag": "APS OFFERING", "heading": "Integration & REST", '
+            '"items": [{"title": "Integration layer", "text": "Secure, governed access", "icon": "shield", "at": null}], '
+            '"at": null, "out_at": null, "scale": 1.6, "side": "auto"}. Up to 4 items light up in turn while the rest dims. '
+            "By default the camera moves on the line before the last len(items) lines, after the last step, and each item takes one of those lines."
+        ))] = None,
         subtitle: Annotated[str | None, Field(description=_SUBTITLE)] = None,
         narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
         narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
@@ -312,7 +318,8 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         Add a story diagram: a row of cards joined by request/response lanes, with dot bursts, counters, speech bubbles, and a takeaway banner.
 
         Use it for "how it works" explanations: a question travels from a user to a system,
-        the system thinks, calls fan out, and the answer comes back.
+        the system thinks, calls fan out, and the answer comes back. zoom then moves the camera
+        into one card and lists what is inside it.
 
         Example:
             demo_add_story_scene(project_id="acme-3f9a1c", title="How it works",
@@ -325,11 +332,11 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
             payload = {
                 "type": "story", "title": title, "cards": json_list(cards, "cards"), "links": json_list(links, "links"),
                 "steps": json_list(steps, "steps"), "bubbles": json_list(bubbles, "bubbles"), "counters": json_list(counters, "counters"),
-                "banner": json_list(banner, "banner"), "subtitle": subtitle, "chapter": chapter,
+                "banner": json_list(banner, "banner"), "subtitle": subtitle, "chapter": chapter, "zoom": json_value(zoom, "zoom"),
                 "narration_lines": json_list(narration_lines, "narration_lines"), "narration_script": narration_script,
             }
         except ValueError as exc:
-            return fmt_err(str(exc), "pass cards, links, steps, bubbles, counters, and banner as JSON arrays")
+            return fmt_err(str(exc), "pass cards, links, steps, bubbles, counters, and banner as JSON arrays, and zoom as a JSON object")
         return add_scene(store, project_id, payload, insert_at, extra)
 
     @mcp.tool(structured_output=False)

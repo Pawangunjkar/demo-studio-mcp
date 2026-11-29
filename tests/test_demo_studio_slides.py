@@ -868,6 +868,94 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("unknown scene type", server.demo_list_scene_types(scene_type="poster"))
 
 
+ZOOM = {"card": "core", "tag": "INSIDE", "heading": "What the core does", "items": [{"title": "Reads the bill", "icon": "bolt"}, {"title": "Explains it", "icon": "shield"}]}
+ZOOM_STORY = dict(STORY, zoom=ZOOM, narration_lines=[*STORY["narration_lines"], "Look inside the core.", "It reads the bill.", "And it explains it."])
+
+
+class StoryZoomTests(unittest.TestCase):
+    def _data(self, zoom: dict, resolution: str = "1280x720") -> dict:
+        from demo_studio_mcp.slides import story_data
+
+        project = _STORE.load(_project("Zoom", resolution))
+        scene = parse_scene({"scene_id": _STORE.new_scene_id(), **dict(ZOOM_STORY, zoom=zoom)})
+        scene.line_starts, scene.line_durations = [0.8, 3.0, 5.2, 7.4, 9.6], [1.8] * 5
+        return story_data(project, scene, 12.0)
+
+    def test_zoom_card_and_items_are_validated(self):
+        with self.assertRaisesRegex(ValidationError, "zoom: unknown card"):
+            parse_scene({"scene_id": "scn_zoom00001", **dict(ZOOM_STORY, zoom=dict(ZOOM, card="nope"))})
+        with self.assertRaises(ValidationError):
+            parse_scene({"scene_id": "scn_zoom00001", **dict(ZOOM_STORY, zoom=dict(ZOOM, items=[{"title": "x"}] * 5))})
+        with self.assertRaises(ValidationError):
+            parse_scene({"scene_id": "scn_zoom00001", **dict(ZOOM_STORY, zoom=dict(ZOOM, scale=4))})
+
+    def test_default_timing_follows_the_last_lines(self):
+        data = self._data(ZOOM)
+        zoom = data["zoom"]
+        self.assertEqual(zoom["t"], 5.1, "the camera moves on the line before the item lines")
+        self.assertEqual([item["t"] for item in zoom["items"]], [7.25, 9.45], "one item per closing line")
+        self.assertEqual([item["off"] for item in zoom["items"]], [9.45, 13.0], "the last item stays lit")
+        self.assertIsNone(zoom["out"])
+        self.assertIn([5.1, 13.0], data["focus"]["core"], "the zoom card keeps the focus glow")
+        self.assertEqual(zoom["items"][1]["icon"], "shield")
+
+    def test_camera_centres_the_card_beside_the_panel(self):
+        data = self._data(ZOOM)
+        zoom = data["zoom"]
+        box = next(card["box"] for card in data["cards"] if card["id"] == "core")
+        self.assertEqual((zoom["side"], zoom["panel"]["x"]), ("right", 1010), "a middle card opens the panel on the right")
+        self.assertGreater(zoom["scale"], 1.0)
+        self.assertLessEqual(zoom["scale"], 1.6)
+        self.assertLessEqual(zoom["scale"] * box["w"], 820, "the zoomed card leaves room for the panel")
+        self.assertAlmostEqual(zoom["scale"] * (box["x"] + box["w"] / 2) + zoom["tx"], 560, delta=0.05)
+
+    def test_last_card_opens_left_and_can_zoom_back_out(self):
+        zoom = self._data(dict(ZOOM, card="ces", out_at={"sentence": 4, "frac": 0.5}))["zoom"]
+        self.assertEqual((zoom["side"], zoom["panel"]["x"]), ("left", 90))
+        self.assertEqual(zoom["out"], 10.5)
+        self.assertEqual(zoom["items"][-1]["off"], 11.5)
+        forced = self._data(dict(ZOOM, card="ces", side="right", at={"sentence": 2, "frac": 0.5}))["zoom"]
+        self.assertEqual((forced["side"], forced["t"]), ("right", 6.1))
+
+    def test_unknown_zoom_icons_are_reported(self):
+        from demo_studio_mcp.slides import unknown_icons
+
+        scene = parse_scene({"scene_id": "scn_zoom00001", **dict(ZOOM_STORY, zoom=dict(ZOOM, items=[{"title": "Odd", "icon": "no-such-icon"}]))})
+        self.assertEqual(unknown_icons(scene), ["no-such-icon"])
+
+    def test_story_tool_takes_a_zoom(self):
+        project_id = _project("Zoom tool")
+        common = {
+            "project_id": project_id, "title": STORY["title"], "cards": json.dumps(STORY["cards"]), "links": json.dumps(STORY["links"]),
+            "steps": json.dumps(STORY["steps"]), "bubbles": json.dumps(STORY["bubbles"]), "counters": json.dumps(STORY["counters"]),
+            "narration_lines": json.dumps(ZOOM_STORY["narration_lines"]),
+        }
+        added = server.demo_add_story_scene(**common, zoom=json.dumps(ZOOM))
+        self.assertTrue(added.startswith("✅"), added)
+        scene = _STORE.load(project_id).scenes[0]
+        self.assertEqual((scene.zoom.card, len(scene.zoom.items)), ("core", 2))
+        bad = server.demo_add_story_scene(**common, zoom=json.dumps(dict(ZOOM, card="nope")))
+        self.assertTrue(bad.startswith("❌"), bad)
+
+    @unittest.skipUnless(chromium_executable(), "Chromium is not installed")
+    def test_zoomed_frames_pass_the_layout_check(self):
+        from demo_studio_mcp.slides import story_data
+
+        project = _STORE.load(_project("Zoom capture"))
+        for zoom in (ZOOM, dict(ZOOM, card="ces", out_at={"sentence": 4, "frac": 0.6})):
+            scene = parse_scene({"scene_id": _STORE.new_scene_id(), **dict(ZOOM_STORY, zoom=zoom)})
+            project.scenes.append(scene)
+            duration = render_tools.plan_duration(project, scene)
+            folder = Path(project.folder) / "scenes" / scene.scene_id
+            folder.mkdir(parents=True, exist_ok=True)
+            html = render_slide_html(project, scene, duration, folder)
+            data = story_data(project, scene, duration)["zoom"]
+            for label, t in (("before", data["t"] - 0.5), ("zoomed", data["t"] + 1.2), ("items", data["items"][-1]["t"] + 0.6), ("end", duration * 0.98)):
+                with self.subTest(card=zoom["card"], moment=label):
+                    issues = capture_html_png(html, folder / f"{label}.png", 1280, 720, t)
+                    self.assertEqual(issues, [])
+
+
 class MusicBedTests(unittest.TestCase):
     def test_builtin_names(self):
         from demo_studio_mcp.music import builtin_name

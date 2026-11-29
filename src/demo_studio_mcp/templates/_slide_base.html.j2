@@ -100,7 +100,8 @@
     window.__layoutCheck = function () {
       const out = [];
       const minDesign = 15, minScreen = 9;
-      const cards = $$(".card");
+      const checked = (el) => !el.closest("[data-nocheck]");
+      const cards = $$(".card").filter(checked);
       cards.forEach((card) => {
         const box = card.getBoundingClientRect();
         $$("*", card).forEach((el) => {
@@ -117,7 +118,7 @@
           if (w > 4 && h > 4 && w * h > 0.04 * Math.min(a.width * a.height, b.width * b.height)) out.push("cards overlap: " + (cards[i].dataset.name || i) + " and " + (cards[j].dataset.name || j));
         }
       }
-      $$("#stage *").forEach((el) => {
+      $$("#stage *").filter(checked).forEach((el) => {
         if (!el.childElementCount && el.textContent.trim()) {
           const size = parseFloat(getComputedStyle(el).fontSize);
           if (size < minDesign || size * K < minScreen) out.push("text too small (" + size.toFixed(0) + "px on the 1920 stage, " + (size * K).toFixed(1) + "px on screen): " + el.textContent.trim().slice(0, 40));

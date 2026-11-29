@@ -557,6 +557,11 @@ def _page_text(scene) -> list[str]:
             rows.append(" \u2014 " + ", ".join(part for part in (scene.author, scene.role) if part))
     elif scene.type == "code":
         rows += scene.code.splitlines()[:7]
+    elif scene.type == "story" and scene.zoom is not None:
+        zoom = scene.zoom
+        if zoom.heading:
+            rows.append(f"{zoom.tag}: {zoom.heading}" if zoom.tag else zoom.heading)
+        rows += [f"  {item.title}: {item.text}" if item.text else f"  {item.title}" for item in zoom.items]
     for name in ("title_line2", "subtitle", "footer"):
         value = getattr(scene, name, None)
         if value:

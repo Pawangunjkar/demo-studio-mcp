@@ -159,7 +159,9 @@ SCENE_TYPES: dict[str, dict[str, Any]] = {
     "story": {
         "tool": "demo_add_story_scene", "group": "Explain how it works",
         "use": "2-5 cards in a row with request/response lanes, dot bursts with counters, thinking dots, speech bubbles, and a banner.",
-        "tips": "Best for 'who talks to whom' stories (agent to system, client to service). steps focus cards and send bursts.",
+        "tips": ("Best for 'who talks to whom' stories (agent to system, client to service). steps focus cards and send bursts. "
+                 "zoom = camera move into one card with a detail panel of up to 4 items beside it; by default it starts on the line before "
+                 "the last len(items) lines and lights one item per line. out_at zooms back out; side picks the panel side."),
         "example": {
             "type": "story", "title": "An agent at work",
             "cards": [{"id": "user", "title": "Customer", "icon": "user"}, {"id": "agent", "title": "AI Agent", "icon": "brain"},
@@ -170,7 +172,11 @@ SCENE_TYPES: dict[str, dict[str, Any]] = {
             "steps": [{"at": {"sentence": 0}, "focus": ["user"], "show": ["ask"], "send": [{"link": "l1"}]},
                       {"at": {"sentence": 1}, "focus": ["agent", "crm"], "thinking": "agent", "send": [{"link": "l2", "count": 3}]},
                       {"at": {"sentence": 2}, "focus": ["user"], "send": [{"link": "l1", "direction": "response"}], "show": ["banner"]}],
-            "narration_lines": ["A customer asks about a higher bill.", "The agent checks the CRM.", "And answers in seconds."],
+            "zoom": {"card": "agent", "tag": "INSIDE", "heading": "How the agent answers",
+                     "items": [{"title": "Reads the bill", "text": "Charges, usage and plan changes", "icon": "doc"},
+                               {"title": "Explains it", "text": "Plain words, with the exact amounts", "icon": "chat"}]},
+            "narration_lines": ["A customer asks about a higher bill.", "The agent checks the CRM.", "And answers in seconds.",
+                                "Here is what happens inside.", "It reads the bill and the usage.", "Then it explains the change in plain words."],
         },
     },
     "code": {

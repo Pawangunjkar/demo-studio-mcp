@@ -31,8 +31,22 @@
     background: var(--card-fill); border: 2px solid var(--card-border); backdrop-filter: blur(var(--card-blur)); white-space: nowrap; }
   #banner b { font-size: 28px; }
   #banner i { font-style: normal; color: var(--muted); font-size: 28px; }
+  .hdr { z-index: 3; }
+  #cam { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; transform-origin: 0 0; }
+  #zshade { position: absolute; top: 0; width: 1100px; height: {{ design_h }}px; opacity: 0; pointer-events: none; }
+  #zshade.right { right: 0; background: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--bg) 93%, transparent) 220px, color-mix(in srgb, var(--bg) 97%, transparent) 100%); }
+  #zshade.left { left: 0; background: linear-gradient(270deg, transparent 0, color-mix(in srgb, var(--bg) 93%, transparent) 220px, color-mix(in srgb, var(--bg) 97%, transparent) 100%); }
+  #zpanel { position: absolute; opacity: 0; }
+  #zpanel .zh { display: flex; align-items: center; gap: 22px; height: 56px; white-space: nowrap; }
+  #zpanel .zh .pill { height: 46px; font-size: 19px; letter-spacing: 1.5px; --c: var(--accent); }
+  #zpanel .zh b { font-size: 34px; }
+  .zi { left: 0; display: flex; align-items: center; gap: 26px; padding: 0 30px; opacity: 0; }
+  .zi .tile { width: 76px; height: 76px; }
+  .zi .zt { font-size: 32px; white-space: nowrap; }
+  .zi .zx { font-size: 23px; color: var(--muted); margin-top: 6px; white-space: nowrap; }
 {% endblock %}
 {% block stage %}
+  <div id="cam">
   <svg id="lanes">
     {% for l in d.lanes %}
     {% set rq = (l.x0, l.x1) if l.forward else (l.x1, l.x0) %}
@@ -79,12 +93,27 @@
     {% for it in d.banner['items'] %}{% if not loop.first %}<i>·</i>{% endif %}<b class="hf" style="color: {{ it.color }}">{{ it.text }}</b>{% endfor %}
   </div>
   {% endif %}
+  </div>
+  {% if d.zoom %}{% set z = d.zoom %}{% set pn = z.panel %}
+  <div id="zshade" class="{{ z.side }}"></div>
+  <div id="zpanel" style="left: {{ pn.x }}px; top: {{ pn.top }}px; width: {{ pn.w }}px;">
+    {% if z.tag or z.heading %}<div class="zh">{% if z.tag %}<span class="pill hf">{{ z.tag }}</span>{% endif %}{% if z.heading %}<b class="hf fit" data-maxw="{{ pn.w - (220 if z.tag else 0) }}">{{ z.heading }}</b>{% endif %}</div>{% endif %}
+  </div>
+  {% for it in z['items'] %}
+  <div class="card zi" id="zi{{ loop.index0 }}" data-name="{{ it.title }}" data-in="{{ it.t }}" data-d="0.6" data-dx="{{ 30 if z.side == 'right' else -30 }}" data-dy="0"{% if z.out is not none %} data-out="{{ z.out }}"{% endif %}
+       style="left: {{ pn.x }}px; top: {{ pn.item_top + loop.index0 * (pn.item_h + pn.item_gap) }}px; width: {{ pn.w }}px; height: {{ pn.item_h }}px; --c: {{ it.color }}">
+    <div class="glow"></div>
+    <div class="tile"><svg class="ic"><use href="#i-{{ it.icon }}"/></svg></div>
+    <div><div class="zt hf fit" data-maxw="{{ pn.w - 170 }}">{{ it.title }}</div>{% if it.text %}<div class="zx fit" data-maxw="{{ pn.w - 170 }}">{{ it.text }}</div>{% endif %}</div>
+  </div>
+  {% endfor %}
+  {% endif %}
 {% endblock %}
 {% block script %}
     const LANES = Object.fromEntries(DATA.lanes.map((l) => [l.id, l]));
     let DOTS = [];
     window.__setup = () => {
-      const stage = $("#stage");
+      const stage = $("#cam");
       DOTS = DATA.dots.map((dot) => {
         const el = document.createElement("div");
         el.className = "gdot";
@@ -120,5 +149,21 @@
         const n = c.times.filter((s) => s + 0.6 <= t).length;
         $("#ctr-" + c.id).textContent = c.final && c.done !== null && t >= c.done ? c.final : c.template.replace("{n}", n);
       });
+      const z = DATA.zoom;
+      if (z) {
+        let u = smooth((t - z.t) / z.dur);
+        if (z.out !== null) u *= 1 - smooth((t - z.out) / z.dur);
+        const s = 1 + (z.scale - 1) * u;
+        const cam = $("#cam");
+        cam.style.transform = "translate(" + (z.tx * u).toFixed(2) + "px," + (z.ty * u).toFixed(2) + "px) scale(" + s.toFixed(4) + ")";
+        if (u > 0.001) cam.dataset.nocheck = "1"; else delete cam.dataset.nocheck;
+        $("#zshade").style.opacity = u.toFixed(3);
+        $("#zpanel").style.opacity = prog(t, z.t + z.dur * 0.6, 0.5) * (z.out !== null ? 1 - prog(t, z.out, 0.4) : 1);
+        z.items.forEach((it, n) => {
+          const el = $("#zi" + n);
+          $(".glow", el).style.opacity = windows(t, [[it.t, it.off]], 0.4).toFixed(3);
+          if (u > 0.5) delete el.dataset.nocheck; else el.dataset.nocheck = "1";
+        });
+      }
     });
 {% endblock %}

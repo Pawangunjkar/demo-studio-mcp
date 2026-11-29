@@ -771,8 +771,39 @@ class StoryStep(BaseModel):
     thinking: str | None = None
 
 
+class DetailItem(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    title: str = Field(min_length=1, max_length=48)
+    text: str | None = Field(default=None, max_length=90)
+    icon: str | None = None
+    color: ColorRef | None = None
+    at: StepAt | None = None
+
+
+class StoryZoom(BaseModel):
+    """Camera move into one card, with a detail panel beside it: a tag pill, a heading, and items lighting up in turn.
+
+    The rest of the diagram dims behind the panel. out_at zooms back out; without it the zoom holds to the end.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    card: str
+    at: StepAt | None = None
+    out_at: StepAt | None = None
+    scale: float = Field(default=1.6, ge=1.1, le=2.5)
+    side: Literal["auto", "left", "right"] = "auto"
+    tag: str | None = Field(default=None, max_length=24)
+    heading: str | None = Field(default=None, max_length=60)
+    items: list[DetailItem] = Field(default_factory=list, max_length=4)
+
+
 class StoryScene(SceneBase, SlideHeader):
-    """Cards in a row joined by request/response lanes, with dot bursts, counters, speech bubbles and a takeaway banner."""
+    """Cards in a row joined by request/response lanes, with dot bursts, counters, speech bubbles and a takeaway banner.
+
+    zoom moves the camera into one card and opens a detail panel beside it.
+    """
 
     type: Literal["story"] = "story"
     cards: list[StoryCard] = Field(min_length=1, max_length=5)
@@ -781,6 +812,7 @@ class StoryScene(SceneBase, SlideHeader):
     counters: list[Counter] = Field(default_factory=list, max_length=3)
     banner: list[Chip] = Field(default_factory=list, max_length=5)
     steps: list[StoryStep] = Field(default_factory=list, max_length=40)
+    zoom: StoryZoom | None = None
     backdrop: dict[str, Any] | None = None
 
     @model_validator(mode="after")
@@ -789,6 +821,8 @@ class StoryScene(SceneBase, SlideHeader):
         cards = [card.id for card in self.cards]
         if len(set(cards)) != len(cards):
             raise ValueError("card ids must be unique")
+        if self.zoom is not None and self.zoom.card not in cards:
+            raise ValueError(f"zoom: unknown card {self.zoom.card!r}")
         links = {link.id for link in self.links}
         for link in self.links:
             for end in (link.from_card, link.to):
