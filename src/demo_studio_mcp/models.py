@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, model_validator
 
-RENDERER_VERSION = "9"
+RENDERER_VERSION = "10"
 
 # Colours older projects stored as "brand"; equal to the theme, so they are dropped on load.
 BRAND_DEFAULTS: dict[str, dict[str, str]] = {

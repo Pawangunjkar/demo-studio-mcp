@@ -158,6 +158,7 @@
         cam.style.transform = "translate(" + (z.tx * u).toFixed(2) + "px," + (z.ty * u).toFixed(2) + "px) scale(" + s.toFixed(4) + ")";
         if (u > 0.001) cam.dataset.nocheck = "1"; else delete cam.dataset.nocheck;
         $("#zshade").style.opacity = u.toFixed(3);
+        if (u > 0.001) $$("#cam .bub, #cam #banner, #cam .ctr").forEach((el) => { el.style.opacity = (parseFloat(el.style.opacity || "1") * (1 - u)).toFixed(3); });
         $("#zpanel").style.opacity = prog(t, z.t + z.dur * 0.6, 0.5) * (z.out !== null ? 1 - prog(t, z.out, 0.4) : 1);
         z.items.forEach((it, n) => {
           const el = $("#zi" + n);
