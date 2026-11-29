@@ -36,7 +36,7 @@ from demo_studio_mcp.binaries import (
 )
 from demo_studio_mcp.credential_store import CredentialStore
 from demo_studio_mcp.flow_tools import register_flow_tools
-from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, COLOR_PATTERN, Settings, transition_name
+from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, COLOR_PATTERN, LOGO_SUFFIXES, Settings, transition_name
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
 from demo_studio_mcp.prompts_resources import register_prompts_resources
 from demo_studio_mcp.recording_tools import register_recording_tools
@@ -60,7 +60,9 @@ mcp = MCPServer(
     version=__version__,
     instructions=(
         "Demo Studio MCP Server — plan, animate, narrate and render software demo videos. "
-        "Run demo_check_environment first. Create a project with demo_create_project, add scenes "
+        "Run demo_check_environment first. demo_list_scene_types shows every scene type with an example and recipes "
+        "(product demo, exec update, tutorial, launch, explainer, data report, release notes, case study) that "
+        "demo_import_storyboard(storyboard='recipe:<name>') turns into a starter video. Create a project with demo_create_project, add scenes "
         "with the demo_add_* tools, preview with demo_preview_frame, then call demo_render_project "
         "and poll demo_get_render_status. All tools take project_id; ids come from demo_list_projects. "
         "Slide templates: demo_add_hero_scene, demo_add_demo_split_scene (app window with live video), "
@@ -131,6 +133,7 @@ demo_add_scene = _slide_tools.demo_add_scene
 demo_duplicate_scene = _slide_tools.demo_duplicate_scene
 demo_export_storyboard = _slide_tools.demo_export_storyboard
 demo_import_storyboard = _slide_tools.demo_import_storyboard
+demo_list_scene_types = _slide_tools.demo_list_scene_types
 demo_contact_sheet = _review_tools.demo_contact_sheet
 demo_verify_render = _review_tools.demo_verify_render
 
@@ -442,6 +445,14 @@ def demo_update_project_settings(
     voice_pitch: Annotated[str | None, Field(description="Voice pitch for every scene, e.g. +0Hz or -2Hz.")] = None,
     voice_volume: Annotated[str | None, Field(description="Voice volume for every scene, e.g. +0% or -5%.")] = None,
     kicker: Annotated[str | None, Field(description="Small label at the top right of slide headers, e.g. 'ACME  ·  PRODUCT TOUR'. 'theme' uses the theme's kicker.")] = None,
+    logo_path: Annotated[str | None, Field(description=(
+        "Brand logo (PNG with transparency is best; JPG or WebP also work), copied into the project. It sits in a corner of the "
+        "whole video and appears large above the kicker on hero cards (the corner logo is hidden on them). 'none' removes it."
+    ))] = None,
+    logo_position: Annotated[str | None, Field(description="Corner for the logo: top-left, top-right, bottom-left, or bottom-right (default).")] = None,
+    logo_size: Annotated[float | None, Field(description="Corner logo height as a fraction of the video height, 0.02 to 0.25 (default 0.06).")] = None,
+    logo_opacity: Annotated[float | None, Field(description="Corner logo opacity, 0.1 to 1 (default 0.9).")] = None,
+    logo_corner: Annotated[bool | None, Field(description="false keeps the logo out of the corner, so it only appears on hero cards.")] = None,
 ) -> str:
     """
     Change project-wide look and timing: theme, brand colours, font, default voice, fps, transition, and padding.
@@ -454,6 +465,8 @@ def demo_update_project_settings(
         demo_update_project_settings(project_id="acme-api-3f9a1c", primary_color="#E6007E", accent_color="#00B4E6", default_voice="en-GB-SoniaNeural")
     Example (new look for the whole video):
         demo_update_project_settings(project_id="acme-api-3f9a1c", theme="neon-cyber", backdrop='{"style": "aurora", "animated": true}', flow_style='{"edge": {"curve": "elbow", "arrow": true}}')
+    Example (brand logo in the top-left corner and on hero cards):
+        demo_update_project_settings(project_id="acme-api-3f9a1c", logo_path="C:/brand/acme-logo.png", logo_position="top-left", logo_size=0.05)
     """
     try:
         project = _store.load(project_id)
@@ -554,6 +567,23 @@ def demo_update_project_settings(
     if kicker is not None:
         data["kicker"] = None if kicker.strip().lower() in (_RESET, "") else kicker.strip()
         changed.append("kicker")
+    if logo_path is not None:
+        if logo_path.strip().lower() in ("none", _RESET, ""):
+            data["logo"] = None
+        elif not logo_path.strip().lower().endswith(LOGO_SUFFIXES):
+            return fmt_err("logo_path must be a PNG, JPG, or WebP image", "convert an SVG logo to PNG first")
+        else:
+            try:
+                data["logo"] = {**(data.get("logo") or {}), "path": _store.copy_asset(logo_path.strip(), project)}
+            except ValueError as exc:
+                return fmt_err(str(exc), "pass the full path of the logo file")
+        changed.append("logo_path")
+    logo_style = {key: value for key, value in (("position", logo_position), ("size", logo_size), ("opacity", logo_opacity), ("corner", logo_corner)) if value is not None}
+    if logo_style:
+        if not data.get("logo"):
+            return fmt_err("the project has no logo yet", "pass logo_path too")
+        data["logo"].update(logo_style)
+        changed += [f"logo_{key}" for key in logo_style]
     if not changed:
         return fmt_err("nothing to change", "pass at least one setting")
     try:
@@ -578,6 +608,10 @@ def demo_update_project_settings(
         f"pronunciations: {len(settings.pronunciations)}",
         f"kicker: {settings.kicker or 'theme default'}",
     ]
+    if settings.logo:
+        logo = settings.logo
+        where = f"{logo.position}, {logo.size:g} of the height, opacity {logo.opacity:g}" if logo.corner else "hero cards only"
+        lines.append(f"logo: {logo.path} ({where})")
     return fmt_ok("Project settings updated", lines, {"changed": changed, "settings": settings.model_dump(mode="json")})
 
 

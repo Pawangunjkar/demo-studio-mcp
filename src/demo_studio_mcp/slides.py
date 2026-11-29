@@ -136,9 +136,35 @@ def _even(value: float) -> int:
 # ---------------------------------------------------------------- per-scene data
 
 
+def logo_room(project: Project, scene) -> tuple[str, int] | None:
+    """Side and design-px width a top-corner logo takes from the slide header, or None when it is elsewhere or hidden."""
+    logo = project.settings.logo
+    if not logo or not logo.corner or not logo.position.startswith("top") or scene.corner_logo is False:
+        return None
+    file = Path(project.folder) / logo.path
+    try:
+        from PIL import Image
+
+        with Image.open(file) as image:
+            aspect = image.width / max(1, image.height)
+    except (OSError, ValueError):
+        return None
+    width, height = project.settings.resolution
+    k, _design_h = design_size(project)
+    logo_h = max(8, int(height * logo.size) // 2 * 2)
+    room = (round(min(width, height) * logo.margin) + logo_h * aspect) / k + 28
+    return ("left" if logo.position.endswith("left") else "right"), round(max(96, room))
+
+
 def header_data(project: Project, scene, kicker: str | None, chapter_chip: bool) -> dict[str, Any]:
     chapter = chapter_label(project, scene) if chapter_chip else None
-    return {"chapter": chapter, "title": scene.title, "subtitle": getattr(scene, "subtitle", None) or "", "kicker": kicker or ""}
+    room = logo_room(project, scene)
+    shift_left = room[1] - 96 if room and room[0] == "left" else 0
+    kicker_right = room[1] if room and room[0] == "right" else 96
+    return {
+        "chapter": chapter, "title": scene.title, "subtitle": getattr(scene, "subtitle", None) or "", "kicker": kicker or "",
+        "shift": shift_left, "kick_right": kicker_right,
+    }
 
 
 def hero_data(project: Project, scene, duration: float, has_video: bool) -> dict[str, Any]:
@@ -177,6 +203,9 @@ def hero_data(project: Project, scene, duration: float, has_video: bool) -> dict
         }
     footer_t = clock.at(scene.footer_at, max(0.3, clock.line(clock.last(), offset=-0.1)))
     overlay = scene.overlay or ("center" if center else "left")
+    brand = project.settings.logo
+    logo_rel = (scene.logo_path or (brand.path if brand else None)) if scene.show_logo else None
+    logo_file = Path(project.folder) / logo_rel if logo_rel else None
     events = [0.3, title_t, title2_t, subtitle_t, footer_t] + [chip["t"] for chip in chips] + ([badge["t"]] if badge else [])
     fade = scene.fade_out_sec
     return {
@@ -189,6 +218,7 @@ def hero_data(project: Project, scene, duration: float, has_video: bool) -> dict
         "chips": chips,
         "badge": badge,
         "footer": scene.footer or "",
+        "logo": logo_file.resolve().as_uri() if logo_file and logo_file.is_file() else None,
         "times": {"kicker": 0.3, "title": title_t, "title2": title2_t, "subtitle": subtitle_t, "footer": footer_t},
         "fade": {"start": round(duration - fade, 3), "dur": fade} if fade > 0 else None,
         "offset_y": round((design_h - 1080) / 2),

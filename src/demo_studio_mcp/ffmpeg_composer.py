@@ -301,6 +301,24 @@ def build_loudnorm_script() -> str:
     return f"[0:a]{_LOUDNORM}[aout]"
 
 
+def build_logo_script(
+    width: int, height: int, position: str, size: float, opacity: float, margin: float, hidden: list[tuple[float, float]]
+) -> str:
+    """Overlay input 1 (a still logo) on input 0 in a corner, except during the hidden (start, end) spans."""
+    logo_h = max(8, _even(height * size))
+    gap = round(min(width, height) * margin)
+    x = str(gap) if position.endswith("left") else f"W-w-{gap}"
+    y = str(gap) if position.startswith("top") else f"H-h-{gap}"
+    enable = ""
+    if hidden:
+        spans = "+".join(f"between(t,{start:.3f},{end:.3f})" for start, end in hidden)
+        enable = f":enable='not({spans})'"
+    return (
+        f"[1:v]format=rgba,scale=-2:{logo_h},colorchannelmixer=aa={opacity:.2f}[logo];"
+        f"[0:v][logo]overlay=x={x}:y={y}{enable},format=yuv420p[vout]"
+    )
+
+
 def caption_style(style: str, height: int) -> str:
     del style, height
     return "ass=captions.ass"

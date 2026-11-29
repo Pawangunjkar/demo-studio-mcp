@@ -87,7 +87,7 @@
       <div class="l fit" data-maxw="440">{{ p.label }}</div>
       <div class="sp"></div>
       <div class="v hf" id="v{{ loop.index0 }}">{{ p.text }}</div>
-      <div class="p">{{ p.pct }}</div>
+      {% if d.suf.strip() != "%" %}<div class="p">{{ p.pct }}</div>{% endif %}
     </div>
     {% endfor %}
   {% endif %}

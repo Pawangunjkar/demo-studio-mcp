@@ -30,6 +30,7 @@ from demo_studio_mcp.ffmpeg_composer import (
     build_caption_command,
     build_clip_audio_mix,
     build_duck_script,
+    build_logo_script,
     build_loudnorm_script,
     build_video_clip_filter,
     build_xfade_script,
@@ -975,6 +976,27 @@ def transition_plan(project: Project, default: str | None = None) -> tuple[list[
     return kinds, gaps
 
 
+def logo_hidden_spans(project: Project, durations: list[float], kinds: list[str], gaps: list[float]) -> list[tuple[float, float]]:
+    """When the corner logo is off: hero cards (they show the logo large) and scenes with corner_logo=false.
+
+    A span switches at the middle of the transition on each side, and touching spans are merged.
+    """
+    starts = scene_start_times(durations, kinds, gaps)
+    last = len(durations) - 1
+    spans: list[tuple[float, float]] = []
+    for index, (scene, start, length) in enumerate(zip(project.scenes, starts, durations)):
+        hidden = scene.corner_logo is False or (scene.corner_logo is None and scene.type == "hero")
+        if not hidden:
+            continue
+        begin = 0.0 if index == 0 else start + gaps[index - 1] / 2
+        end = start + length + 1.0 if index == last else start + length - gaps[index] / 2
+        if spans and begin <= spans[-1][1] + 0.001:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((round(begin, 3), round(end, 3)))
+    return spans
+
+
 def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) -> dict:
     settings = project.settings
     transition = job.transition_type or settings.transition.type
@@ -985,6 +1007,8 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
     out.mkdir(parents=True, exist_ok=True)
     if any(scene.transition_in or scene.transition_sec for scene in project.scenes[1:]):
         transition = ",".join(f"{kind}:{gap:g}" for kind, gap in zip(kinds, gaps))
+    if settings.logo and settings.logo.corner:
+        transition += "|" + settings.logo.model_dump_json()
     render_id = hashlib.sha256(
         f"{project.project_id}|{voice}|{transition}|{job.burn_subtitles}|{job.caption_style}".encode()
     ).hexdigest()[:8]
@@ -1026,6 +1050,25 @@ def _compose(project: Project, job: RenderJob, clips: list[Path], voice: str) ->
                 "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k", "-movflags", "+faststart", str(joined),
             ]
             run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+        logo = settings.logo
+        logo_file = Path(project.folder) / logo.path if logo and logo.corner else None
+        if logo_file and logo_file.is_file():
+            width, height = settings.resolution
+            script = work / "logo.txt"
+            script.write_text(
+                build_logo_script(width, height, logo.position, logo.size, logo.opacity, logo.margin, logo_hidden_spans(project, durations, kinds, gaps)),
+                encoding="utf-8",
+            )
+            branded = work / f"{slug}-{render_id}-logo.mp4"
+            cmd = [
+                ffmpeg, "-y", "-i", str(joined), "-i", str(logo_file),
+                "-filter_complex_script", str(script),
+                "-map", "[vout]", "-map", "0:a",
+                "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(branded),
+            ]
+            run_ffmpeg(cmd, log, max(90, total * 4 + 60))
+            joined = branded
         mastered = work / f"{slug}-{render_id}-audio.mp4"
         if job.bg_music_path:
             bed = builtin_name(job.bg_music_path)

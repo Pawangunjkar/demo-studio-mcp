@@ -241,7 +241,7 @@ All settings are optional — see [`.env.example`](.env.example).
 
 ---
 
-## 🧰 Complete Tool Reference (47 tools)
+## 🧰 Complete Tool Reference (48 tools)
 
 All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenced JSON block when structured data is returned) and never raise unhandled exceptions to the MCP client.
 
@@ -260,7 +260,7 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 | `demo_create_project` | `name`, `output_dir?`, `theme`, `aspect_ratio`, `resolution?`, `fps` | Creates a project with any theme (built-in, `gen-…`, `mood-…`, or custom; see Category 8), `16:9`, `9:16`, or `1:1`, at `24`/`30`/`60` fps. |
 | `demo_list_projects` | *(none)* | Lists project IDs, names, scene counts, and timestamps. |
 | `demo_get_project` | `project_id` | Returns settings, scene cache status table, and full project JSON. |
-| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `backdrop?`, `flow_style?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?`, `narration_mode?`, `line_gap_sec?`, `pronunciations?`, `voice_rate?`, `voice_pitch?`, `voice_volume?`, `kicker?` | Changes theme, brand colours (hex/rgb), font, project-wide backdrop and flow style, voice and prosody, fps, transition, padding, the narration clock (`scene` or per-sentence `lines`), the pronunciation dictionary, and the slide header kicker. A theme change clears colour overrides unless colours are passed too; `'theme'` resets a single override. Affected scenes re-render. |
+| `demo_update_project_settings` | `project_id`, `theme?`, `primary_color?`, `accent_color?`, `text_color?`, `background_color?`, `font_family?`, `backdrop?`, `flow_style?`, `default_voice?`, `fps?`, `transition_type?`, `transition_sec?`, `scene_padding_before_sec?`, `scene_padding_after_sec?`, `min_scene_duration_sec?`, `narration_mode?`, `line_gap_sec?`, `pronunciations?`, `voice_rate?`, `voice_pitch?`, `voice_volume?`, `kicker?`, `logo_path?`, `logo_position?`, `logo_size?`, `logo_opacity?`, `logo_corner?` | Changes theme, brand colours (hex/rgb), font, project-wide backdrop and flow style, voice and prosody, fps, transition, padding, the narration clock (`scene` or per-sentence `lines`), the pronunciation dictionary, the slide header kicker, and the brand logo. A theme change clears colour overrides unless colours are passed too; `'theme'` resets a single override. Affected scenes re-render. |
 | `demo_delete_project` | `project_id`, `confirm` | Dry-run preview unless `confirm=true`. |
 
 ### Category 3: Title, Summary & Screenshot Scenes (3)
@@ -339,7 +339,7 @@ Executive-style slides on a 1920-wide stage (scaled to the output), sharing one 
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `demo_add_hero_scene` | `project_id`, `title`, `title_line2?`, `kicker?`, `subtitle?`, `chips?`, `badge?`, `footer?`, `align`, `background_path?`, `video_start_sec`, `video_end_sec?`, `fade_out_sec`, `narration_lines?` | Opening (`left`) or closing (`center`) card over a darkened image or video range stretched to the scene. |
+| `demo_add_hero_scene` | `project_id`, `title`, `title_line2?`, `kicker?`, `subtitle?`, `chips?`, `badge?`, `footer?`, `align`, `background_path?`, `video_start_sec`, `video_end_sec?`, `fade_out_sec`, `logo_path?`, `show_logo`, `narration_lines?` | Opening (`left`) or closing (`center`) card over a darkened image or video range stretched to the scene, with the project logo (or `logo_path`) above the kicker. |
 | `demo_add_demo_split_scene` | `project_id`, `title`, `video_path`, `segments`, `cards`, `window_label?`, `window_status?`, `window_side`, `crossfade_sec`, `narration_lines?` | Screen recording in an app window (cropped segments, crossfaded) beside key-message cards; segment *k* and card *k* switch on sentence *k*. A segment `focus` (`box` in source pixels, `at_frac`, `zoom_max`) plays the footage in the first part of its slot, then freezes, zooms into the box, and outlines it in the card's colour. |
 | `demo_add_story_scene` | `project_id`, `title`, `cards`, `links?`, `steps?`, `bubbles?`, `counters?`, `banner?`, `narration_lines?` | Story diagram: cards joined by request/response lanes, packets and bursts with counters, thinking dots, speech bubbles, and a takeaway banner, all on sentence anchors. |
 | `demo_add_timeline_scene` | `project_id`, `title`, `milestones`, `today?`, `today_label`, `narration_lines?` | Roadmap line with a TODAY marker, status pills, and milestone cards that pulse as they are named. |
@@ -362,14 +362,19 @@ Executive-style slides on a 1920-wide stage (scaled to the output), sharing one 
 
 **Transitions.** `transition_type` (project setting or per render) takes any of 44 ffmpeg `xfade` transitions: `fade`, `fadeblack`, `fadewhite`, `dissolve`, `zoomin`, `hblur`, `pixelize`, `radial`, `wipe*`/`slide*`/`smooth*` (`left`, `right`, `up`, `down`), `circleopen`/`circleclose`, `vertopen`, `horzclose`, `diagtl`, `squeezeh`, … or `none`, plus aliases (`cut`, `zoom`, `blur`, `push`, `iris`). Any scene can override the transition into it with `{"transition_in": "circleopen", "transition_sec": 0.8}` in `extra` or a `demo_update_scene` patch; changing it only recomposes the video.
 
+**Brand logo.** `demo_update_project_settings(logo_path="C:/brand/logo.png")` puts a PNG, JPG, or WebP logo in a corner of the whole video (`logo_position`, default `bottom-right`; `logo_size` as a share of the video height; `logo_opacity`) and large above the kicker on hero cards, where the corner logo steps aside. It covers every scene type, including screen recordings, because it is added when the video is composed. A top-corner logo makes room in slide headers. A scene can set `corner_logo` (`false` hides it, `true` shows it on a hero card too), a hero card can use its own `logo_path` or `show_logo=false`, and `logo_corner=false` keeps the logo on hero cards only.
+
 **Icons.** Cards, tiles, and list items take any of 61 icon names (`user`, `bolt`, `shield`, `chart`, `rocket`, `puzzle`, `trophy`, `brain`, `terminal`, …) or aliases such as `ai`, `integration`, `security`, `growth`, `delivery`; unknown names are reported when the scene is added.
 
-### Category 10: Storyboards (2)
+### Category 10: Storyboards and recipes (3)
 
 | Tool | Parameters | Description |
 |---|---|---|
+| `demo_list_scene_types` | `scene_type?`, `recipe?` | Lists every scene type (what it is for, the tool that adds it) and every recipe. `scene_type` adds its fields, read from the models, and a ready example scene; `recipe` returns a complete starter storyboard. |
 | `demo_export_storyboard` | `project_id`, `path?`, `format?` | Writes settings and every scene as editable JSON or YAML (YAML needs the `yaml` extra). Managed fields are left out and paths are absolute. |
-| `demo_import_storyboard` | `project_id`, `storyboard`, `mode`, `apply_settings`, `insert_at?`, `confirm` | Builds or extends a storyboard from a file or text. Every scene is validated before anything is saved; `mode="replace"` needs `confirm=true`. |
+| `demo_import_storyboard` | `project_id`, `storyboard`, `mode`, `apply_settings`, `insert_at?`, `confirm` | Builds or extends a storyboard from a file, text, or `recipe:<name>`. Every scene is validated before anything is saved; `mode="replace"` needs `confirm=true`. |
+
+**Recipes.** `demo_import_storyboard(project_id, storyboard="recipe:product_demo")` builds a complete starter video in one call, with a suggested theme and transition. Then rewrite titles and narration with `demo_update_scene` and add your screenshots or recordings where the recipe says. Recipes: `product_demo`, `exec_update`, `tutorial`, `launch`, `explainer`, `data_report`, `release_notes`, and `case_study`. They use only slide and diagram scenes, so they render without any media files.
 
 ### Category 11: Review (2)
 

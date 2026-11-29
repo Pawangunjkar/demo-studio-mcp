@@ -18,7 +18,8 @@ from typing import Annotated, Any
 from mcp_types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from demo_studio_mcp.models import Settings, parse_scene
+from demo_studio_mcp.catalog import ANCHORS, COMMON, GROUPS, RECIPES, SCENE_TYPES, SLIDE_COMMON, recipe_storyboard, scene_fields
+from demo_studio_mcp.models import SLIDE_TYPES, Settings, parse_scene
 from demo_studio_mcp.project_store import ProjectStore, fmt_err, fmt_ok, insert_scene
 from demo_studio_mcp.scene_tools import (
     ASSET_FIELDS,
@@ -52,7 +53,7 @@ _EXTRA = (
 STORYBOARD_SETTINGS = (
     "theme", "brand", "font_family", "backdrop", "flow_style", "default_voice", "transition", "scene_padding_before_sec",
     "scene_padding_after_sec", "min_scene_duration_sec", "narration_mode", "line_gap_sec", "pronunciations",
-    "voice_rate", "voice_pitch", "voice_volume", "kicker",
+    "voice_rate", "voice_pitch", "voice_volume", "kicker", "logo",
 )
 
 
@@ -137,6 +138,8 @@ def export_scene(project, scene) -> dict[str, Any]:
 
 def export_storyboard(project) -> dict[str, Any]:
     settings = project.settings.model_dump(mode="json", exclude_none=True)
+    if settings.get("logo"):
+        settings["logo"]["path"] = str((Path(project.folder) / settings["logo"]["path"]).resolve())
     return {
         "storyboard_version": 1,
         "name": project.name,
@@ -197,11 +200,13 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         video_start_sec: Annotated[float, Field(description="Background video in-point.")] = 0,
         video_end_sec: Annotated[float | None, Field(description="Background video out-point. The range is stretched to the scene length; omit to loop.")] = None,
         fade_out_sec: Annotated[float, Field(description="Fade to the theme background at the end, 0 to 3 s.")] = 0,
+        logo_path: Annotated[str | None, Field(description="Logo above the kicker on this card (PNG/JPG/WebP, copied into the project). Default: the project logo, if set.")] = None,
+        show_logo: Annotated[bool, Field(description="false draws no logo on this card.")] = True,
         narration_lines: Annotated[str | None, Field(description=_LINES)] = None,
         narration_script: Annotated[str | None, Field(description=_SCRIPT)] = None,
         duration_sec: Annotated[float | None, Field(description="Length when there is no narration.")] = None,
         insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
-        extra: Annotated[str | None, Field(description=_EXTRA + " Also title_at, title2_at, subtitle_at, footer_at anchors and overlay (left, center, none).")] = None,
+        extra: Annotated[str | None, Field(description=_EXTRA + " Also title_at, title2_at, subtitle_at, footer_at anchors, overlay (left, center, none), and corner_logo (true shows the corner logo on this card too).")] = None,
     ) -> str:
         """
         Add an opening or closing hero card: kicker, two-line title, subtitle, chips, and a badge over a video or the theme backdrop.
@@ -221,6 +226,7 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
                 "background_path": background_path, "video_start_sec": video_start_sec, "video_end_sec": video_end_sec,
                 "fade_out_sec": fade_out_sec, "narration_lines": json_list(narration_lines, "narration_lines"),
                 "narration_script": narration_script, "requested_duration_sec": duration_sec,
+                "logo_path": logo_path, "show_logo": show_logo,
             }
         except ValueError as exc:
             return fmt_err(str(exc), "pass chips as a JSON array and badge as a JSON object")
@@ -675,7 +681,8 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         project_id: Annotated[str, Field(description=_PROJECT)],
         scene: Annotated[str, Field(description=(
             'One scene as JSON with a "type": title, summary, flow, screenshot, video_clip, hero, demo_split, story, timeline, '
-            "process_kpi, tiles, or multi_clip, and that type's fields (the same names the demo_add_* tools and demo_export_storyboard use)."
+            "process_kpi, tiles, multi_clip, bullets, compare, chart, quote, or code, and that type's fields (the same names the "
+            "demo_add_* tools and demo_export_storyboard use). demo_list_scene_types(scene_type=...) gives a ready example of each."
         ))],
         insert_at: Annotated[int | None, Field(description=_INSERT)] = None,
     ) -> str:
@@ -774,7 +781,10 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
     @mcp.tool(annotations=_DESTROY, structured_output=False)
     def demo_import_storyboard(
         project_id: Annotated[str, Field(description=_PROJECT)],
-        storyboard: Annotated[str, Field(description="Path to a .json/.yaml storyboard file, or the storyboard text itself (an object with scenes, or just the scenes array).")],
+        storyboard: Annotated[str, Field(description=(
+            "Path to a .json/.yaml storyboard file, the storyboard text itself (an object with scenes, or just the scenes array), "
+            "or recipe:<name> for a ready starter video (see demo_list_scene_types)."
+        ))],
         mode: Annotated[str, Field(description="append adds the scenes at the end (or at insert_at); replace swaps the whole scene list and needs confirm=true.")] = "append",
         apply_settings: Annotated[bool, Field(description="Also apply the storyboard's settings (theme, voice, kicker, pronunciations, ...). Resolution and fps are never changed.")] = True,
         insert_at: Annotated[int | None, Field(description="With mode=append: position of the first imported scene.")] = None,
@@ -788,13 +798,20 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
 
         Example:
             demo_import_storyboard(project_id="acme-3f9a1c", storyboard="C:/work/ceo-video.yaml", mode="append")
+        Example (starter video to edit with demo_update_scene):
+            demo_import_storyboard(project_id="acme-3f9a1c", storyboard="recipe:product_demo")
         """
         if mode not in ("append", "replace"):
             return fmt_err("mode must be append or replace", "pick one of those")
         try:
             project = store.load(project_id)
             candidate = Path(storyboard.strip()).expanduser() if len(storyboard) < 1000 and "\n" not in storyboard else None
-            if candidate is not None and candidate.is_file():
+            if storyboard.strip().lower().startswith("recipe:"):
+                name = storyboard.strip()[7:].strip().lower().replace("-", "_")
+                if name not in RECIPES:
+                    raise ValueError(f"unknown recipe {name!r}; use one of {', '.join(RECIPES)}")
+                data = json.loads(json.dumps(recipe_storyboard(name)))
+            elif candidate is not None and candidate.is_file():
                 data = load_storyboard_text(candidate.read_text(encoding="utf-8"), candidate.suffix.lower())
             else:
                 data = load_storyboard_text(storyboard)
@@ -806,6 +823,9 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
             settings = project.settings
             if apply_settings and isinstance(data.get("settings"), dict):
                 incoming = {key: value for key, value in data["settings"].items() if key in STORYBOARD_SETTINGS}
+                logo = incoming.get("logo")
+                if isinstance(logo, dict) and logo.get("path") and (Path(logo["path"]).is_absolute() or not (Path(project.folder) / logo["path"]).is_file()):
+                    incoming["logo"] = {**logo, "path": store.copy_asset(logo["path"], project)}
                 settings = Settings.model_validate({**project.settings.model_dump(mode="json"), **incoming})
                 if "theme" in incoming:
                     check_theme(settings.theme)
@@ -834,8 +854,67 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         lines += [f"warning: {item}" for item in warnings]
         return fmt_ok("Storyboard imported", lines, {"imported": [scene.scene_id for scene in scenes], "scenes": len(project.scenes), "warnings": warnings})
 
+    @mcp.tool(annotations=_READ, structured_output=False)
+    def demo_list_scene_types(
+        scene_type: Annotated[str | None, Field(description="One scene type (e.g. chart) for its fields and a ready example scene.")] = None,
+        recipe: Annotated[str | None, Field(description="One recipe (e.g. product_demo) for its scene outline and importable storyboard.")] = None,
+    ) -> str:
+        """
+        What kinds of scenes and videos Demo Studio can make, so you can plan any video.
+
+        With no arguments: every scene type (what it is for and the tool that adds it) and every recipe.
+        scene_type gives that type's fields and an example scene for demo_add_scene or a storyboard.
+        recipe gives a complete starter storyboard; import it with
+        demo_import_storyboard(storyboard="recipe:<name>") and edit the scenes with demo_update_scene.
+
+        Examples:
+            demo_list_scene_types()
+            demo_list_scene_types(scene_type="compare")
+            demo_list_scene_types(recipe="exec_update")
+        """
+        if scene_type:
+            key = scene_type.strip().lower()
+            if key not in SCENE_TYPES:
+                return fmt_err(f"unknown scene type {scene_type!r}", f"use one of {', '.join(SCENE_TYPES)}")
+            info = SCENE_TYPES[key]
+            lines = [
+                f"type: {key}", f"use for: {info['use']}", f"add with: {info['tool']} (or demo_add_scene with the example)",
+                f"fields (* required): {', '.join(scene_fields(key))}", f"common fields: {COMMON}",
+            ]
+            if key in SLIDE_TYPES:
+                lines.append(f"slide fields: {SLIDE_COMMON}")
+            lines += [f"tips: {info['tips']}", f"timing: {ANCHORS}"]
+            return fmt_ok(f"Scene type {key}", lines, {"type": key, "tool": info["tool"], "fields": scene_fields(key), "example": info["example"]})
+        if recipe:
+            key = recipe.strip().lower().replace("-", "_")
+            if key not in RECIPES:
+                return fmt_err(f"unknown recipe {recipe!r}", f"use one of {', '.join(RECIPES)}")
+            info = RECIPES[key]
+            lines = [f"recipe: {key} ({info['title']}, {info['length']})", f"use for: {info['use']}", f"settings: {json.dumps(info['settings'])}"]
+            lines += [f"{index}. {scene['type']}: {scene['title']}" for index, scene in enumerate(info["scenes"])]
+            lines += [
+                f"media: {info['media']}",
+                f'import: demo_import_storyboard(project_id=..., storyboard="recipe:{key}"), then rewrite titles and narration with demo_update_scene',
+            ]
+            return fmt_ok(f"Recipe {key}", lines, recipe_storyboard(key))
+        lines = []
+        for group in GROUPS:
+            lines.append(f"{group}:")
+            lines += [f"  {name}: {info['use']} ({info['tool']})" for name, info in SCENE_TYPES.items() if info["group"] == group]
+        lines.append("Recipes (demo_import_storyboard(storyboard=\"recipe:<name>\")):")
+        lines += [f"  {name}: {info['title']}, {info['length']}. {info['use']}" for name, info in RECIPES.items()]
+        lines.append("Every scene also takes: transition_in, corner_logo, theme_override, voice settings (demo_list_scene_types(scene_type=...) for details).")
+        return fmt_ok(
+            "Scene types and recipes", lines,
+            {
+                "scene_types": [{"type": name, "group": info["group"], "tool": info["tool"], "use": info["use"]} for name, info in SCENE_TYPES.items()],
+                "recipes": [{"name": name, "title": info["title"], "length": info["length"], "use": info["use"]} for name, info in RECIPES.items()],
+            },
+        )
+
     from demo_studio_mcp import slide_tools as _self
 
+    _self.demo_list_scene_types = demo_list_scene_types
     _self.demo_add_hero_scene = demo_add_hero_scene
     _self.demo_add_demo_split_scene = demo_add_demo_split_scene
     _self.demo_add_story_scene = demo_add_story_scene

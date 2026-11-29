@@ -40,7 +40,7 @@ PATCH_LOCKED = {
     "error", "narration_source", "audio_path", "transcript_path", "recording_path",
     "line_starts", "line_durations",
 }
-ASSET_FIELDS = {"image_path", "video_path", "background_path"}
+ASSET_FIELDS = {"image_path", "video_path", "background_path", "logo_path"}
 VOICE_FIELDS = ("narration_script", "narration_lines", "voice", "voice_rate", "voice_pitch", "voice_volume", "lead_sec", "gap_sec", "tail_sec")
 
 

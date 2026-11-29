@@ -46,11 +46,14 @@
   {% include "_ui_icons.svg.j2" %}
   <div id="stage">
     {% if header %}
+    {% set hs = header.shift or 0 %}{% set kr = header.kick_right or 96 %}
     <div class="hdr{% if not header.chapter %} nochip{% endif %}" data-in="0.05" data-d="0.7" data-dy="14">
-      {% if header.chapter %}<div class="num hf">{{ header.chapter }}</div>{% endif %}
-      <div class="ttl hf fit" data-maxw="{{ 1120 if header.kicker else 1600 }}">{{ header.title }}</div>
-      {% if header.subtitle %}<div class="sub fit" data-maxw="1120">{{ header.subtitle }}</div>{% endif %}
-      {% if header.kicker %}<div class="kick hf">{{ header.kicker }}</div>{% endif %}
+      <div class="abs" style="left: {{ hs }}px; top: 0; width: 1920px; height: 150px;">
+        {% if header.chapter %}<div class="num hf">{{ header.chapter }}</div>{% endif %}
+        <div class="ttl hf fit" data-maxw="{{ (1120 if header.kicker else 1600) - hs - (kr - 96) }}">{{ header.title }}</div>
+        {% if header.subtitle %}<div class="sub fit" data-maxw="{{ 1120 - hs - (kr - 96) }}">{{ header.subtitle }}</div>{% endif %}
+      </div>
+      {% if header.kicker %}<div class="kick hf" style="right: {{ kr }}px">{{ header.kicker }}</div>{% endif %}
     </div>
     {% endif %}
     {% block stage %}{% endblock %}

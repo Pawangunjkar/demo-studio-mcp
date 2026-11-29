@@ -744,6 +744,130 @@ class TransitionPlanTests(unittest.TestCase):
         self.assertNotIn("transition_in", timeline["scenes"][0])
 
 
+class LogoTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PIL import Image
+
+        cls.logo = Path(tempfile.mkdtemp()) / "brand.png"
+        Image.new("RGBA", (300, 100), (0, 180, 230, 255)).save(cls.logo)
+
+    def _project_with_logo(self, position: str = "bottom-right") -> str:
+        project_id = _project("Logo")
+        result = server.demo_update_project_settings(project_id=project_id, logo_path=str(self.logo), logo_position=position)
+        self.assertIn("logo: assets/", result)
+        return project_id
+
+    def test_settings_copy_the_logo_and_validate_it(self):
+        project_id = self._project_with_logo()
+        logo = _STORE.load(project_id).settings.logo
+        self.assertTrue((Path(_STORE.load(project_id).folder) / logo.path).is_file())
+        self.assertEqual((logo.position, logo.size, logo.corner), ("bottom-right", 0.06, True))
+        server.demo_update_project_settings(project_id=project_id, logo_size=0.1, logo_corner=False)
+        self.assertEqual(_STORE.load(project_id).settings.logo.size, 0.1)
+        self.assertIn("SVG", server.demo_update_project_settings(project_id=project_id, logo_path="C:/brand/logo.svg"))
+        self.assertIn("nothing was saved", server.demo_update_project_settings(project_id=project_id, logo_position="middle"))
+        server.demo_update_project_settings(project_id=project_id, logo_path="none")
+        self.assertIsNone(_STORE.load(project_id).settings.logo)
+        self.assertIn("no logo yet", server.demo_update_project_settings(project_id=project_id, logo_size=0.1))
+
+    def test_overlay_script_places_and_hides_the_logo(self):
+        from demo_studio_mcp.ffmpeg_composer import build_logo_script
+
+        graph = build_logo_script(1920, 1080, "top-left", 0.06, 0.8, 0.035, [(0.0, 3.75), (20.0, 26.0)])
+        self.assertIn("scale=-2:64,colorchannelmixer=aa=0.80", graph)
+        self.assertIn("overlay=x=38:y=38:enable='not(between(t,0.000,3.750)+between(t,20.000,26.000))'", graph)
+        self.assertIn("overlay=x=W-w-38:y=H-h-38,format", build_logo_script(1920, 1080, "bottom-right", 0.06, 0.8, 0.035, []))
+
+    def test_hero_cards_and_opted_out_scenes_hide_the_corner_logo(self):
+        project = _STORE.load(_project("Logo spans"))
+        specs = [{"type": "hero", "title": "Hi"}, {"type": "title", "title": "A"}, {"type": "title", "title": "B", "corner_logo": False},
+                 {"type": "hero", "title": "Bye"}, {"type": "hero", "title": "Shown", "corner_logo": True}]
+        project.scenes = [parse_scene({"scene_id": f"scn_logo{index:05d}", **spec}) for index, spec in enumerate(specs)]
+        spans = render_tools.logo_hidden_spans(project, [4.0] * 5, ["fade"] * 4, [0.5] * 4)
+        self.assertEqual(spans, [(0.0, 3.75), (7.25, 14.25)], "the logo switches mid-transition; touching spans merge; corner_logo=true shows it")
+
+    def test_hero_draws_the_logo_and_slide_headers_make_room(self):
+        from demo_studio_mcp.slides import header_data, hero_data, logo_room
+
+        project_id = self._project_with_logo("top-right")
+        server.demo_add_hero_scene(project_id=project_id, title="Launch", duration_sec=3)
+        server.demo_add_hero_scene(project_id=project_id, title="Plain", show_logo=False, duration_sec=3)
+        server.demo_add_bullets_scene(project_id=project_id, title="Points", items='[{"text": "One"}]')
+        project = _STORE.load(project_id)
+        hero, plain, bullets = project.scenes
+        self.assertTrue(hero_data(project, hero, 3.0, False)["logo"].startswith("file:"))
+        self.assertIsNone(hero_data(project, plain, 3.0, False)["logo"])
+        side, room = logo_room(project, bullets)
+        self.assertEqual(side, "right")
+        self.assertGreater(room, 96)
+        self.assertEqual(header_data(project, bullets, "KICK", True)["kick_right"], room)
+        server.demo_update_project_settings(project_id=project_id, logo_position="bottom-left")
+        self.assertIsNone(logo_room(_STORE.load(project_id), bullets))
+
+    def test_storyboard_carries_the_logo(self):
+        project_id = self._project_with_logo()
+        path = Path(_json_block(server.demo_export_storyboard(project_id=project_id))["path"])
+        board = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(Path(board["settings"]["logo"]["path"]).is_absolute())
+        target = _project("Logo import")
+        board["scenes"] = [{"type": "title", "title": "Hello"}]
+        self.assertIn("imported: 1", server.demo_import_storyboard(project_id=target, storyboard=json.dumps(board)))
+        logo = _STORE.load(target).settings.logo
+        self.assertTrue(logo.path.startswith("assets/") and (Path(_STORE.load(target).folder) / logo.path).is_file())
+
+
+class CatalogTests(unittest.TestCase):
+    def test_every_scene_type_is_listed_with_a_valid_example(self):
+        from demo_studio_mcp.catalog import SCENE_TYPES, scene_classes
+        from demo_studio_mcp.slides import unknown_icons
+
+        self.assertEqual(set(SCENE_TYPES), set(scene_classes()), "the catalog covers every scene type")
+        for name, info in SCENE_TYPES.items():
+            with self.subTest(scene_type=name):
+                scene = parse_scene({"scene_id": "scn_catalog01", **info["example"]})
+                self.assertEqual(scene.type, name)
+                self.assertEqual(unknown_icons(scene), [])
+                self.assertTrue(hasattr(server, info["tool"]), f"{info['tool']} exists")
+
+    def test_scene_fields_come_from_the_models(self):
+        from demo_studio_mcp.catalog import scene_fields
+
+        fields = scene_fields("chart")
+        self.assertIn("points*", fields)
+        self.assertIn("kind=column", fields)
+        self.assertNotIn("subtitle", fields, "slide header fields are listed once as common")
+        self.assertIn("flow_spec*", scene_fields("flow"))
+        self.assertIn("show_logo=true", scene_fields("hero"))
+
+    def test_recipes_import_as_starter_videos(self):
+        from demo_studio_mcp.catalog import RECIPES
+        from demo_studio_mcp.slides import unknown_icons
+        from demo_studio_mcp.themes import resolve_theme
+
+        for name, recipe in RECIPES.items():
+            with self.subTest(recipe=name):
+                resolve_theme(recipe["settings"]["theme"])
+                project_id = _project(f"Recipe {name}")
+                result = server.demo_import_storyboard(project_id=project_id, storyboard=f"recipe:{name}")
+                self.assertIn(f"imported: {len(recipe['scenes'])}", result)
+                self.assertEqual(_json_block(result)["warnings"], [])
+                project = _STORE.load(project_id)
+                self.assertEqual(project.settings.theme, recipe["settings"]["theme"])
+                self.assertTrue(all(not unknown_icons(scene) for scene in project.scenes))
+        self.assertIn("unknown recipe", server.demo_import_storyboard(project_id=_project("Recipe bad"), storyboard="recipe:nope"))
+
+    def test_list_tool_overview_type_and_recipe(self):
+        overview = server.demo_list_scene_types()
+        self.assertIn("bullets:", overview)
+        self.assertIn("product_demo:", overview)
+        detail = _json_block(server.demo_list_scene_types(scene_type="Compare"))
+        self.assertEqual(detail["example"]["type"], "compare")
+        recipe = _json_block(server.demo_list_scene_types(recipe="exec-update"))
+        self.assertEqual(recipe["storyboard_version"], 1)
+        self.assertIn("unknown scene type", server.demo_list_scene_types(scene_type="poster"))
+
+
 class MusicBedTests(unittest.TestCase):
     def test_builtin_names(self):
         from demo_studio_mcp.music import builtin_name

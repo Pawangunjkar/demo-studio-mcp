@@ -175,6 +175,32 @@ class Transition(BaseModel):
     duration_sec: float = 0.5
 
 
+LOGO_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+
+
+class Logo(BaseModel):
+    """Brand logo drawn in a corner of the whole video (except hero cards, which show it large).
+
+    size is the logo height as a fraction of the video height; margin is a fraction of the shorter side.
+    corner=false keeps it out of the corner, so it only appears on hero cards.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    path: str
+    position: Literal["top-left", "top-right", "bottom-left", "bottom-right"] = "bottom-right"
+    size: float = Field(default=0.06, ge=0.02, le=0.25)
+    opacity: float = Field(default=0.9, ge=0.1, le=1.0)
+    margin: float = Field(default=0.035, ge=0.0, le=0.15)
+    corner: bool = True
+
+    @model_validator(mode="after")
+    def raster(self) -> "Logo":
+        if not self.path.lower().endswith(LOGO_SUFFIXES):
+            raise ValueError(f"logo must be {', '.join(LOGO_SUFFIXES)} (convert SVG logos to PNG)")
+        return self
+
+
 class Settings(BaseModel):
     theme: str = Field(default="saas-dark", pattern=THEME_NAME_PATTERN)
     brand: Brand = Field(default_factory=Brand)
@@ -196,6 +222,7 @@ class Settings(BaseModel):
     voice_pitch: str = Field(default="+0Hz", pattern=PITCH_PATTERN)
     voice_volume: str = Field(default="+0%", pattern=RATE_PATTERN)
     kicker: str | None = Field(default=None, max_length=80)
+    logo: Logo | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -419,6 +446,7 @@ class SceneBase(BaseModel):
     line_durations: list[float] = Field(default_factory=list)
     transition_in: TransitionName | None = None
     transition_sec: float | None = Field(default=None, ge=0.1, le=2.0)
+    corner_logo: bool | None = None
 
     @model_validator(mode="after")
     def lines_match_script(self):
@@ -602,6 +630,8 @@ class HeroScene(SceneBase, BackgroundMixin):
     subtitle_at: StepAt | None = None
     footer_at: StepAt | None = None
     requested_duration_sec: float | None = None
+    logo_path: str | None = None
+    show_logo: bool = True
 
 
 class KeyCard(BaseModel):

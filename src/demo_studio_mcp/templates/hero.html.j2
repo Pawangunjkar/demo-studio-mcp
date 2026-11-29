@@ -21,12 +21,14 @@
   .badge .lk { color: var(--c); font-size: 28px; display: flex; }
   .badge .pill { height: 48px; font-size: 21px; padding: 0 26px; }
   .foot { font-size: 46px; }
+  .lg img { height: 104px; width: auto; max-width: 560px; object-fit: contain; display: inline-block; }
   #fade { position: absolute; left: 0; top: 0; width: 1920px; height: {{ design_h }}px; background: var(--bg); opacity: 0; }
 {% endblock %}
 {% block stage %}
   {% if d.overlay != "none" %}<div id="ov" class="ov-{{ d.overlay }}"></div>{% endif %}
   <div id="hero" class="{{ d.align }}">
     {% if d.align == "center" %}
+      {% if d.logo %}<div class="blk lg" style="top: {{ 124 + o }}px" data-in="0.15" data-d="0.8" data-dy="10"><img src="{{ d.logo }}" alt=""></div>{% endif %}
       {% if d.kicker %}<div class="blk kick hf" style="top: {{ 262 + o }}px" data-in="{{ d.times.kicker }}" data-d="0.8" data-dy="10">{{ d.kicker }}</div>{% endif %}
       <div class="blk t1 hf fit" data-maxw="1600" style="top: {{ 300 + o }}px" data-in="{{ d.times.title }}" data-d="0.9" data-dy="20">{{ d.title }}</div>
       {% if d.title2 %}<div class="blk t2 hf" style="top: {{ 440 + o }}px" data-in="{{ d.times.title2 }}" data-d="0.9" data-dy="20"><span class="grad fit" data-maxw="1600">{{ d.title2 }}</span></div>{% endif %}
@@ -38,6 +40,7 @@
         {% if d.badge.icon %}<span class="lk"><svg class="ic"><use href="#i-{{ d.badge.icon }}"/></svg></span>{% endif %}<span class="pill{% if d.badge.filled %} filled{% endif %}">{{ d.badge.text }}</span></div></div>{% endif %}
       {% if d.footer %}<div class="blk foot hf" style="top: {{ 800 + o }}px" data-in="{{ d.times.footer }}" data-d="0.7" data-dy="12">{{ d.footer }}</div>{% endif %}
     {% else %}
+      {% if d.logo %}<div class="blk lg" style="top: {{ 162 + o }}px" data-in="0.15" data-d="0.8" data-dy="10"><img src="{{ d.logo }}" alt=""></div>{% endif %}
       {% if d.kicker %}<div class="blk kick hf" style="top: {{ 298 + o }}px" data-in="{{ d.times.kicker }}" data-d="0.8" data-dy="12">{{ d.kicker }}</div>{% endif %}
       <div class="blk t1 hf fit" data-maxw="1180" style="top: {{ 330 + o }}px" data-in="{{ d.times.title }}" data-d="0.9" data-dy="24">{{ d.title }}</div>
       {% if d.title2 %}<div class="blk t2 hf" style="top: {{ 458 + o }}px" data-in="{{ d.times.title2 }}" data-d="0.9" data-dy="24"><span class="grad fit" data-maxw="1180">{{ d.title2 }}</span></div>{% endif %}

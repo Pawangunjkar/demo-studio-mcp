@@ -34,7 +34,7 @@ from demo_studio_mcp.models import (
 
 HASH_EXCLUDE = {
     "status", "clip_path", "duration_sec", "word_timings", "content_hash", "error", "line_starts", "line_durations",
-    "transition_in", "transition_sec",
+    "transition_in", "transition_sec", "corner_logo",
 }
 
 
@@ -285,9 +285,12 @@ def scene_asset_paths(project: Project, scene: Scene) -> list[Path]:
         getattr(scene, "video_path", None),
         getattr(scene, "recording_path", None),
         getattr(scene, "background_path", None),
+        getattr(scene, "logo_path", None),
         scene.audio_path,
         scene.transcript_path,
     ]
+    if scene.type == "hero" and scene.show_logo and not scene.logo_path and project.settings.logo:
+        relative.append(project.settings.logo.path)
     for segment in getattr(scene, "segments", None) or []:
         relative.append(segment.video_path)
     paths = []
@@ -342,9 +345,9 @@ def content_hash(
         ],
     }
     if scene.type in SLIDE_TYPES or scene.type == "hero":
-        from demo_studio_mcp.slides import chapter_label
+        from demo_studio_mcp.slides import chapter_label, logo_room
 
-        blob["header"] = [settings.kicker, chapter_label(project, scene)]
+        blob["header"] = [settings.kicker, chapter_label(project, scene), logo_room(project, scene)]
     if scene.type == "flow":
         blob["show_step_captions"] = show_step_captions
     raw = json.dumps(blob, sort_keys=True, separators=(",", ":"), default=str)

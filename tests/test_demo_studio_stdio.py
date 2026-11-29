@@ -139,6 +139,7 @@ class StdioTests(unittest.TestCase):
             "demo_duplicate_scene",
             "demo_export_storyboard",
             "demo_import_storyboard",
+            "demo_list_scene_types",
             "demo_contact_sheet",
             "demo_verify_render",
         }
