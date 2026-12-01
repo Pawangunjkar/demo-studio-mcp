@@ -29,7 +29,6 @@ from starlette.responses import JSONResponse
 from demo_studio_mcp import __version__
 from demo_studio_mcp.binaries import (
     browser_executable_info,
-    chromium_executable,
     resolve_ffmpeg,
     resolve_ffprobe,
     tool_version,
@@ -764,7 +763,7 @@ def _elevenlabs_voices(api_key: str) -> list[dict[str, str]]:
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health_check(_request):
-    return JSONResponse({"status": "healthy", "server": "demo-studio-mcp"})
+    return JSONResponse({"status": "healthy", "server": "demo-studio-mcp", "version": __version__})
 
 
 def main() -> None:

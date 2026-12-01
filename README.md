@@ -315,7 +315,7 @@ Video clip details:
 | `demo_cancel_render` | `job_id` | Signals cancellation (checked between scenes and every 10 frames). |
 | `demo_export_presentation` | `project_id`, `flow_mode`, `include_agenda`, `include_notes`, `render_visuals`, `output_path?` | Exports a themed 16:9 PowerPoint (`.pptx`) deck with `overview` or `step_by_step` flows, optional agenda slide, and Speaker Notes. |
 
-### Category 8: Themes (4)
+### Category 8: Themes (5)
 
 | Tool | Parameters | Description |
 |---|---|---|
@@ -453,7 +453,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**105 tests**) covers the theme engine (presets, generated and custom themes, contrast, every backdrop style, flow styles and directions, title layouts, theme previews), models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
+The test suite (**165 tests**) covers the theme engine (presets, generated and custom themes, contrast, every backdrop style, flow styles and directions, title layouts, theme previews), models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
 
 ---
 

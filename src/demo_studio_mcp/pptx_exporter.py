@@ -11,6 +11,7 @@ XML extensions (such as lxml) are required.
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,7 @@ from demo_studio_mcp.models import (
     WebRecordingScene,
     display_badge,
 )
+from demo_studio_mcp.narration import estimated_lines, lines_end, spacing, uses_lines
 from demo_studio_mcp.screenshot_animator import render_screenshot_html
 from demo_studio_mcp.subtitles import sentence_start_times, step_time
 from demo_studio_mcp.themes import scene_theme
@@ -188,13 +190,19 @@ def _add_image_fitted(
 ) -> None:
     with Image.open(image_path) as im:
         iw, ih = im.size
-    ext = image_path.suffix.lower().lstrip(".") or "png"
-    if ext not in ("png", "jpg", "jpeg"):
-        ext = "png"
+        ext = image_path.suffix.lower().lstrip(".") or "png"
+        if ext in ("png", "jpg", "jpeg"):
+            data = image_path.read_bytes()
+        else:
+            ext = "png"
+            buf = io.BytesIO()
+            converted = im if im.mode in ("RGB", "RGBA") else im.convert("RGBA")
+            converted.save(buf, format="PNG")
+            data = buf.getvalue()
     media_counter[0] += 1
     rel_id = f"rIdImg{media_counter[0]}"
     fname = f"image{media_counter[0]}.{ext}"
-    slide.media.append(_Media(rel_id=rel_id, filename=fname, data=image_path.read_bytes(), ext=ext))
+    slide.media.append(_Media(rel_id=rel_id, filename=fname, data=data, ext=ext))
     x, y, w, h = _fit_box(iw, ih, box_x, box_y, box_w, box_h)
     slide.shapes_xml.append(_picture_xml(shape_id, rel_id, x, y, w, h, image_path.name))
 
@@ -569,11 +577,25 @@ def _page_text(scene) -> list[str]:
     return rows[:8]
 
 
+def _slide_duration(project: Project, scene) -> float:
+    """Estimate slide end time so PPTX captures show completed line-clock animations."""
+    if getattr(scene, "duration_sec", None):
+        return max(float(scene.duration_sec), 2.0)
+    _, _, tail = spacing(project, scene)
+    if getattr(scene, "line_starts", None) and getattr(scene, "line_durations", None):
+        return max(lines_end(scene) + tail, 2.0)
+    if uses_lines(project, scene):
+        starts, durations = estimated_lines(project, scene)
+        if starts:
+            return max(starts[-1] + durations[-1] + tail, 2.0)
+    return 6.0
+
+
 def _build_page_slide(project: Project, scene, render_visuals: bool, tmp_dir: Path, media_counter: list[int]) -> _SlideSpec:
     """Hero and slide scenes: a picture of the final state, full bleed, or a text card without Chromium."""
     pal = _theme_palette(project, scene)
     slide = _SlideSpec(bg_hex=pal["bg"], notes=scene.narration_script or "")
-    duration = max(scene.duration_sec or 6.0, 2.0)
+    duration = _slide_duration(project, scene)
     if render_visuals and chromium_executable() and scene.type != "multi_clip":
         from demo_studio_mcp.flow_renderer import render_slide_html
 

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import truststore
 
-from demo_studio_mcp import binaries, server, tts_engine
+from demo_studio_mcp import binaries, pptx_exporter, server, tts_engine
 
 
 class EnterpriseSupportTests(unittest.TestCase):
@@ -146,6 +148,78 @@ class EnterpriseSupportTests(unittest.TestCase):
                 pw2 = MagicMock()
                 binaries.launch_browser(pw2, headless=True)
                 pw2.chromium.launch.assert_called_once_with(headless=True, channel="msedge")
+
+    def test_openai_fractional_rate_health_version_and_webp_pptx_conversion(self) -> None:
+        from PIL import Image
+
+        from demo_studio_mcp.models import Project, Settings
+
+        captured_json: list[dict] = []
+
+        class _FakeResponse:
+            status_code = 200
+            content = b"fake-audio"
+
+        class _FakeAsyncClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def post(self, *_args, **kwargs):
+                captured_json.append(kwargs.get("json", {}))
+                return _FakeResponse()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_audio = Path(tmp) / "rate.mp3"
+            with (
+                patch.object(tts_engine.httpx, "AsyncClient", _FakeAsyncClient),
+                patch.object(tts_engine, "probe_duration", return_value=1.0),
+            ):
+                asyncio.run(
+                    tts_engine.OpenAITTSProvider("sk-test").synthesize(
+                        "Hello", "alloy", out_audio, prosody={"rate": "+12.5%"}
+                    )
+                )
+            self.assertEqual(captured_json[0]["speed"], 1.125)
+
+            webp_path = Path(tmp) / "shot.webp"
+            Image.new("RGBA", (32, 24), (20, 40, 80, 255)).save(webp_path, format="WEBP")
+            slide = pptx_exporter._SlideSpec()
+            pptx_exporter._add_image_fitted(slide, 2, webp_path, 0, 0, 640000, 480000, [0])
+            self.assertEqual(slide.media[0].ext, "png")
+            self.assertTrue(slide.media[0].data.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        health = asyncio.run(server.health_check(None))
+        self.assertEqual(json.loads(health.body)["version"], server.__version__)
+
+        project = Project(
+            project_id="p1",
+            name="P1",
+            folder=".",
+            created_at="2026-01-01T00:00:00Z",
+            updated_at="2026-01-01T00:00:00Z",
+            settings=Settings(),
+        )
+        scene = SimpleNamespace(
+            duration_sec=None,
+            line_starts=None,
+            line_durations=None,
+            narration_source="tts",
+            narration_script="First line. Second line. Third line.",
+            narration_lines=[
+                "One two three four five six seven eight nine ten.",
+                "Eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen.",
+            ],
+            lead_sec=0.5,
+            gap_sec=0.4,
+            tail_sec=0.8,
+        )
+        self.assertGreater(pptx_exporter._slide_duration(project, scene), 6.0)
 
 
 if __name__ == "__main__":

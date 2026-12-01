@@ -96,6 +96,20 @@ class EdgeTTSProvider:
         return words
 
 
+def _openai_speed(rate: str | None) -> float | None:
+    """Convert an edge-tts style rate string like '+12.5%' or '-10%' to OpenAI speed."""
+    if not rate:
+        return None
+    cleaned = rate.strip()
+    if not cleaned or cleaned in ("+0%", "0%", "-0%"):
+        return None
+    try:
+        pct = float(cleaned.rstrip("%"))
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid voice_rate {rate!r} for OpenAI TTS (expected e.g. '+10%' or '-15%').") from exc
+    return round(min(4.0, max(0.25, 1.0 + pct / 100.0)), 3)
+
+
 class OpenAITTSProvider:
     name = "openai"
 
@@ -103,10 +117,10 @@ class OpenAITTSProvider:
         self._api_key = api_key
 
     async def synthesize(self, text: str, voice: str, out_path: Path, prosody: dict | None = None) -> list[WordTiming]:
-        payload = {"model": "tts-1", "voice": voice or "alloy", "input": text}
-        rate = (prosody or {}).get("rate")
-        if rate and rate != "+0%":
-            payload["speed"] = round(min(4.0, max(0.25, 1 + int(rate.rstrip("%")) / 100)), 3)
+        payload: dict[str, object] = {"model": "tts-1", "voice": voice or "alloy", "input": text}
+        speed = _openai_speed((prosody or {}).get("rate"))
+        if speed is not None:
+            payload["speed"] = speed
         try:
             async with httpx.AsyncClient(timeout=120, verify=os_trust_ssl_context()) as client:
                 response = await client.post(
