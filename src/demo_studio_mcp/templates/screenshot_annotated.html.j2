@@ -47,10 +47,10 @@
       </div>
     </div>
   </div>
-  <script src="gsap.min.js"></script>
+  <script src="tween_timeline.js"></script>
   <script>
     const DURATION = {{ duration }};
-    const master = gsap.timeline({paused: true});
+    const master = demoTimeline();
     master.fromTo("#shot",
       {scale: {{ start_scale }}, x: {{ pan_x0 }}, y: {{ pan_y0 }}, transformOrigin: "0 0"},
       {scale: {{ end_scale }}, x: {{ pan_x1 }}, y: {{ pan_y1 }}, transformOrigin: "0 0", duration: DURATION, ease: "power1.inOut"},

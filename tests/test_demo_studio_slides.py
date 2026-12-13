@@ -62,8 +62,8 @@ STORY = {
     "type": "story", "title": "How it works", "subtitle": "One question in, one answer out",
     "cards": [
         {"id": "cust", "title": "Customer", "icon": "user", "color": "accent"},
-        {"id": "core", "title": "Cognitive Core", "icon": "spark", "color": "primary", "items": [{"text": "Billing Care Agent"}, {"text": "Sales Agent"}]},
-        {"id": "ces", "title": "CES Classic", "icon": "layers", "color": "warning", "badge": {"text": "CORE UNCHANGED", "icon": "lock", "color": "success"}},
+        {"id": "core", "title": "Cloud Core", "icon": "spark", "color": "primary", "items": [{"text": "Billing Care Agent"}, {"text": "Sales Agent"}]},
+        {"id": "ces", "title": "Core Billing", "icon": "layers", "color": "warning", "badge": {"text": "CORE UNCHANGED", "icon": "lock", "color": "success"}},
     ],
     "links": [{"id": "l1", "from": "cust", "to": "core"}, {"id": "l2", "from": "core", "to": "ces"}],
     "bubbles": [{"id": "q", "text": "Has my bill gone up?", "card": "cust", "color": "accent"}],
@@ -73,7 +73,7 @@ STORY = {
         {"at": {"sentence": 0}, "focus": ["cust"], "show": ["q"], "send": [{"link": "l1"}]},
         {"at": {"sentence": 1}, "focus": ["core", "ces"], "send": [{"link": "l2", "count": 4, "counter": "calls"}]},
     ],
-    "narration_lines": ["A customer asks a question.", "The agent fetches what it needs from Classic."],
+    "narration_lines": ["A customer asks a question.", "The agent fetches what it needs from Core."],
 }
 TIMELINE = {
     "type": "timeline", "title": "Where we are", "today": 1.5,
@@ -139,9 +139,9 @@ CODE = {
 }
 GENERIC = (BULLETS, COMPARE, CHART, DONUT, QUOTE, CODE)
 HERO = {
-    "type": "hero", "title": "AI Agents", "title_line2": "for CES Classic", "kicker": "AMDOCS", "subtitle": "Connected to Classic",
+    "type": "hero", "title": "AI Agents", "title_line2": "for Core Billing", "kicker": "ACME", "subtitle": "Connected to Core",
     "chips": [{"text": "Billing Care", "color": "primary"}], "badge": {"text": "NO CHANGE TO THE CORE", "icon": "lock", "color": "success"},
-    "narration_lines": ["Our Classic customers are asking for AI.", "Today, we have an answer."],
+    "narration_lines": ["Our Core customers are asking for AI.", "Today, we have an answer."],
 }
 
 
@@ -198,7 +198,7 @@ class NarrationClockTests(unittest.TestCase):
 
     def test_lines_mode_synthesizes_each_line_once(self):
         project_id = _project("Lines")
-        server.demo_update_project_settings(project_id=project_id, narration_mode="lines", line_gap_sec=0.5, pronunciations='{"CES": "C E S"}')
+        server.demo_update_project_settings(project_id=project_id, narration_mode="lines", line_gap_sec=0.5, pronunciations='{"API": "A P I"}')
         project = _STORE.load(project_id)
         scene = parse_scene({"scene_id": _STORE.new_scene_id(), **STORY, "lead_sec": 1.0})
         scene.narration_source = "tts"
@@ -215,9 +215,9 @@ class NarrationClockTests(unittest.TestCase):
         self.assertLess(scene.word_timings[0].start_sec, 1.0 + 0.1, "word times follow the trimmed audio")
         narration.prepare_lines(project, scene, provider, None, "fake")
         self.assertEqual(len(provider.calls), 2, "the second run reuses the line cache")
-        scene.narration_lines = ["Built on CES Classic."]
+        scene.narration_lines = ["Built on Core API."]
         narration.prepare_lines(project, scene, provider, None, "fake")
-        self.assertEqual(provider.calls[-1], "Built on C E S Classic.", "pronunciations are applied before TTS")
+        self.assertEqual(provider.calls[-1], "Built on Core A P I.", "pronunciations are applied before TTS")
 
 
 class SlideModelTests(unittest.TestCase):

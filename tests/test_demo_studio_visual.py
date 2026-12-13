@@ -150,9 +150,11 @@ class VisualTests(unittest.TestCase):
     def test_step_caption_and_glow(self):
         from playwright.sync_api import sync_playwright
 
+        from demo_studio_mcp import binaries
+
         html = self.html_on
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            browser = binaries.launch_browser(playwright)
             page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
             page.goto(html.as_uri())
             page.wait_for_function("() => window.__ready === true")
@@ -303,8 +305,10 @@ class VisualTests(unittest.TestCase):
     def test_overview_keeps_every_node_in_frame(self):
         from playwright.sync_api import sync_playwright
 
+        from demo_studio_mcp import binaries
+
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            browser = binaries.launch_browser(playwright)
             page = browser.new_page(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
             page.goto(self.html_on.as_uri())
             page.wait_for_function("() => window.__ready === true")

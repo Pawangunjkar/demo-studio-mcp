@@ -88,7 +88,7 @@
     </g>
   </svg>
   <div id="caption"></div>
-  <script src="gsap.min.js"></script>
+  <script src="tween_timeline.js"></script>
   <script>
     const DATA = {{ data_json }};
     const STYLE = DATA.style;
@@ -632,7 +632,7 @@
       return len;
     }
     function buildTimeline() {
-      master = gsap.timeline({paused: true});
+      master = demoTimeline();
       DATA.steps.forEach((step) => {
         step.activate.forEach((id, index) => {
           master.fromTo("#node-" + id,

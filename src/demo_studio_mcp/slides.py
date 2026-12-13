@@ -131,6 +131,13 @@ def design_size(project: Project) -> tuple[float, int]:
     return k, round(height / k)
 
 
+def narrow_zoom(project: Project) -> float:
+    """Extra size for text laid out for a wide stage, so portrait and square videos stay readable on a phone."""
+    width, height = project.settings.resolution
+    ratio = height / width
+    return 1.42 if ratio > 1.4 else (1.2 if ratio > 0.9 else 1.0)
+
+
 def _even(value: float) -> int:
     return max(2, int(round(value / 2.0)) * 2)
 
@@ -165,7 +172,7 @@ def header_data(project: Project, scene, kicker: str | None, chapter_chip: bool)
     kicker_right = room[1] if room and room[0] == "right" else 96
     return {
         "chapter": chapter, "title": scene.title, "subtitle": getattr(scene, "subtitle", None) or "", "kicker": kicker or "",
-        "shift": shift_left, "kick_right": kicker_right,
+        "shift": shift_left, "kick_right": kicker_right, "zoom": narrow_zoom(project),
     }
 
 
@@ -224,6 +231,7 @@ def hero_data(project: Project, scene, duration: float, has_video: bool) -> dict
         "times": {"kicker": 0.3, "title": title_t, "title2": title2_t, "subtitle": subtitle_t, "footer": footer_t},
         "fade": {"start": round(duration - fade, 3), "dur": fade} if fade > 0 else None,
         "offset_y": round((design_h - 1080) / 2),
+        "zoom": narrow_zoom(project),
         "static_from": round(max(events) + 1.0, 3) if not fade else None,
     }
 
@@ -381,7 +389,10 @@ def tiles_data(project: Project, scene, duration: float) -> dict[str, Any]:
     rows = math.ceil(count / columns)
     gap_x, gap_y = 80, 50
     width = (1680 - (columns - 1) * gap_x) / columns
-    height = min(270, (design_h - 402 - (rows - 1) * gap_y) / rows)
+    # One wide card per row has room for larger text on narrow videos; two or more columns do not.
+    zoom = {1.42: 1.7, 1.2: 1.3}.get(narrow_zoom(project), 1.0) if columns == 1 else 1.0
+    height = min(270 * min(zoom, 1.5), (design_h - 402 - (rows - 1) * gap_y) / rows)
+    zoom = max(1.0, min(zoom, height / 200))
     top = round((design_h - (rows * height + (rows - 1) * gap_y)) / 2 + 17)
     skip = max(0, clock.lines - count)
     tiles = []
@@ -403,7 +414,7 @@ def tiles_data(project: Project, scene, duration: float) -> dict[str, Any]:
         )
     for index, tile in enumerate(tiles):
         tile["off"] = tiles[index + 1]["t"] if index + 1 < len(tiles) else duration + 1
-    return {"tiles": tiles}
+    return {"tiles": tiles, "zoom": round(zoom, 3)}
 
 
 def story_data(project: Project, scene, duration: float) -> dict[str, Any]:

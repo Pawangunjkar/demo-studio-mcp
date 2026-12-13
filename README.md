@@ -18,7 +18,8 @@
 - [Installation & Setup](#-installation--setup)
 - [Configuring Your AI Client](#-configuring-your-ai-client)
 - [Environment Variables](#-environment-variables)
-- [Complete Tool Reference (28 tools)](#-complete-tool-reference-28-tools)
+- [Complete Tool Reference (48 tools)](#-complete-tool-reference-48-tools)
+- [Plugin API](#-plugin-api)
 - [MCP Prompts & Resources](#-mcp-prompts--resources)
 - [Example Workflow](#-example-workflow)
 - [Security Best Practices](#-security-best-practices)
@@ -43,7 +44,7 @@ Instead of recording raw desktop screens, **Demo Studio MCP Server** builds soft
 
 | Feature | Details |
 |---|---|
-| **Animated Flow Diagrams** | Pure-Python rank layout + barycenter crossing minimization + cubic Bezier edges, paired with Chromium/GSAP capture: browser-measured node cards, frame-proportional gaps, edge-label chips, glowing packets, pulsing active halos, short step pills, and `guided` (overview → step focus → overview) or `static` camera modes. |
+| **Animated Flow Diagrams** | Pure-Python rank layout + barycenter crossing minimization + cubic Bezier edges, paired with Chromium frame capture: browser-measured node cards, frame-proportional gaps, edge-label chips, glowing packets, pulsing active halos, short step pills, and `guided` (overview → step focus → overview) or `static` camera modes. |
 | **Annotated Screenshots** | Optional macOS or browser window chrome, smooth Ken Burns pan/zoom, spotlight dimming around highlighted regions with accent outlines, and callout badges. |
 | **Scripted Web Walkthroughs** | Playwright browser automation (`goto`, `click`, `fill`, `press`, `scroll`, `hover`, `wait`, `wait_for`) with a visible animated cursor overlay. |
 | **Video Clips & Slides** | Trim, speed-adjust (`0.25x`–`4x`), and zoom existing `.mp4`/`.mov`/`.webm`/`.mkv` clips (holding the final frame if narration runs longer), plus themed `title` and animated `summary` bullet/card slides. |
@@ -62,7 +63,7 @@ AI Client (Cursor, Claude, Antigravity, VS Code, Windsurf)
         │
         │  MCP (stdio by default, or streamable-http / sse)
         ▼
-demo_studio_mcp.server (MCPServer — 28 tools, 4 prompts, 3 resources, /health)
+demo_studio_mcp.server (MCPServer — 48 tools, 4 prompts, 3 resources, /health)
         ├── ProjectStore (project_store.py, models.py)
         │     ├── Stores storyboard in <project>/project.json (atomic writes)
         │     ├── Copies external media into <project>/assets/
@@ -71,8 +72,8 @@ demo_studio_mcp.server (MCPServer — 28 tools, 4 prompts, 3 resources, /health)
         │     ├── Synthesizes audio (edge-tts / OpenAI / ElevenLabs) + word timings
         │     └── Restores punctuation, builds SRT/VTT cues & ASS karaoke/lower-third
         ├── Scene Renderers & PPTX Exporter
-        │     ├── flow_layout.py + flow_renderer.py -> Chromium + GSAP seekTo() -> MP4 / PNG
-        │     ├── summary_slide.html.j2 + screenshot_animator.py -> Chromium + GSAP -> MP4 / PNG
+        │     ├── flow_layout.py + flow_renderer.py -> Chromium + seekTo() -> MP4 / PNG
+        │     ├── summary_slide.html.j2 + screenshot_animator.py -> Chromium + seekTo() -> MP4 / PNG
         │     ├── web_recorder.py -> Playwright actions + cursor_overlay.js -> WebM
         │     ├── ffmpeg_composer.py -> video clip trim / speed / zoom / tpad hold
         │     └── pptx_exporter.py -> themed 16:9 PowerPoint (.pptx) with Speaker Notes
@@ -97,6 +98,7 @@ demo-studio-mcp/
 │   ├── __init__.py              # Package metadata
 │   ├── __main__.py              # `python -m demo_studio_mcp` entry point
 │   ├── server.py                # MCPServer setup, Category 1-2 tools, /health, CLI transport
+│   ├── plugins.py               # Entry-point plugin loader (`demo_studio_mcp.plugins`)
 │   ├── models.py                # Pydantic storyboard/scene/theme models & RENDERER_VERSION
 │   ├── themes.py                # Theme presets, colour generator, custom theme library, CSS variables
 │   ├── theme_tools.py           # List/create/preview/delete theme tools
@@ -104,7 +106,7 @@ demo-studio-mcp/
 │   ├── scene_tools.py           # Title, screenshot, reorder, and delete scene tools
 │   ├── flow_tools.py            # FlowSpec validation and flow diagram scene tool
 │   ├── flow_layout.py           # Graph ranking, cycle breaking, barycenter ordering, Bezier edges
-│   ├── flow_renderer.py         # Deterministic Chromium + GSAP frame capture & PNG preview
+│   ├── flow_renderer.py         # Deterministic Chromium frame capture & PNG preview
 │   ├── screenshot_animator.py   # Annotated screenshot HTML rendering
 │   ├── web_recorder.py          # Playwright scripted recording with cursor overlay
 │   ├── recording_tools.py       # Web recording, video clip, and audio/transcript import tools
@@ -117,10 +119,10 @@ demo-studio-mcp/
 │   ├── prompts_resources.py     # MCP resources (demo://*) and planning prompts
 │   ├── credential_store.py      # Optional API key storage in cache dir
 │   ├── binaries.py              # ffmpeg/ffprobe/Chromium discovery & stderr duration parsing
-│   └── templates/               # Jinja2 HTML/SVG templates, cursor overlay JS, vendored GSAP
+│   └── templates/               # Jinja2 HTML/SVG templates, cursor overlay JS, deterministic tween timeline
 ├── examples/
 │   └── build_sample_demo.py     # End-to-end 1080p sample storyboard + cache-hit check
-├── tests/                       # 105 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX, enterprise TLS)
+├── tests/                       # 168 unittest tests (unit, stdio, FFmpeg, Playwright, PPTX, plugins, enterprise TLS)
 ├── pyproject.toml               # Hatchling build config + `demo-studio-mcp` console script + ruff T20
 ├── Dockerfile                   # Streamable HTTP container with FFmpeg + Chromium
 ├── mcpize.yaml                  # Hosted HTTP runtime config
@@ -142,10 +144,10 @@ demo-studio-mcp/
 
 ## 📥 Installation & Setup
 
-### Run directly with `uvx` (once published)
+### Run directly with `uvx`
 
 ```bash
-uvx demo-studio-mcp
+uvx --from git+https://github.com/Pawangunjkar/demo-studio-mcp demo-studio-mcp
 ```
 
 ### Clone and install locally
@@ -270,7 +272,7 @@ All tools return plain text prefixed with `✅`, `⚠️`, or `❌` (with a fenc
 | `demo_add_title_scene` | `project_id`, `title`, `subtitle?`, `narration_script?`, `badge_text?`, `style`, `duration_sec?`, `badge_case?`, `background_path?`, `background_dim?` | Appends an `intro`, `section`, or `outro` title card, optionally over a dimmed background image or looping video. |
 | `demo_add_summary_slide` | `project_id`, `title`, `bullets`, `subtitle?`, `badge_text?`, `layout`, `narration_script?`, `duration_sec?`, `badge_case?`, `background_path?`, `background_dim?` | Appends an animated `list` or `cards` bullet slide (1–8 items) for both video renders and `.pptx` decks. |
 
-`badge_case` is `auto` (default: uppercases plain words but keeps deliberate mixed case such as `aOS` or `iPhone`), `upper`, or `as_typed`.
+`badge_case` is `auto` (default: uppercases plain words but keeps deliberate mixed case such as `cloudOS` or `iPhone`), `upper`, or `as_typed`.
 | `demo_add_screenshot_scene` | `project_id`, `image_path`, `narration_script?`, `zoom_target?`, `highlights?`, `callouts?`, `window_frame`, `ken_burns` | Copies image into `assets/` and adds browser/macOS chrome, spotlights, callouts, and Ken Burns motion. |
 
 ### Category 4: Flow Diagrams (2)
@@ -327,7 +329,7 @@ Video clip details:
 
 Theme names:
 
-- **Built-in (31):** `saas-dark`, `saas-light`, `terminal`, `minimal`, `midnight-aurora`, `ocean`, `sunset`, `forest`, `neon-cyber`, `blueprint`, `paper`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `github-dark`, `github-light`, `corporate`, `glass`, `mono-light`, `high-contrast`, `pastel`, `royal`, `ember`, `matrix`, and the slide presets `amdocs-aos`, `executive-light`, `telco-blue`, `neon-dark`, `minimal-mono`, `corporate-gradient` (glass cards, gradient titles, chapter chips).
+- **Built-in (31):** `saas-dark`, `saas-light`, `terminal`, `minimal`, `midnight-aurora`, `ocean`, `sunset`, `forest`, `neon-cyber`, `blueprint`, `paper`, `nord`, `dracula`, `solarized-dark`, `solarized-light`, `github-dark`, `github-light`, `corporate`, `glass`, `mono-light`, `high-contrast`, `pastel`, `royal`, `ember`, `matrix`, and the slide presets `telecom-ai`, `executive-light`, `telco-blue`, `neon-dark`, `minimal-mono`, `corporate-gradient` (glass cards, gradient titles, chapter chips).
 - **Generated:** `gen-<rrggbb>[-dark|-light][-<harmony>][-<backdrop>]`, where harmony is `complementary`, `analogous`, `triadic`, `split`, or `mono`; and `mood-<mood>[-dark|-light]` (`calm`, `energetic`, `luxury`, `playful`, `technical`, …). Colours are nudged to meet WCAG text contrast.
 - **Custom:** anything saved by `demo_create_theme`, plus JSON files in `DEMO_STUDIO_THEMES_DIR`.
 
@@ -354,7 +356,7 @@ Executive-style slides on a 1920-wide stage (scaled to the output), sharing one 
 | `demo_add_scene` | `project_id`, `scene`, `insert_at?` | Adds any scene type from one JSON object. |
 | `demo_duplicate_scene` | `project_id`, `scene_id`, `insert_at?`, `patch?` | Copies a scene under a new id (right after the original by default), optionally patching fields. |
 
-**Narration clock.** With `narration_mode="lines"` (or `narration_lines` on a scene) every sentence is synthesized on its own, trimmed of silence, cached by voice and text, and placed at `lead + previous lines + gap`. Anchors `{"sentence": k, "frac": f, "offset_sec": s}` or `{"time_sec": t}` drive every animation, so the picture follows the voice exactly. Scenes take `lead_sec`, `gap_sec`, `tail_sec`, `voice_rate`, `voice_pitch`, and `voice_volume`; the project `pronunciations` map (`{"CES": "C E S"}`) is applied before TTS.
+**Narration clock.** With `narration_mode="lines"` (or `narration_lines` on a scene) every sentence is synthesized on its own, trimmed of silence, cached by voice and text, and placed at `lead + previous lines + gap`. Anchors `{"sentence": k, "frac": f, "offset_sec": s}` or `{"time_sec": t}` drive every animation, so the picture follows the voice exactly. Scenes take `lead_sec`, `gap_sec`, `tail_sec`, `voice_rate`, `voice_pitch`, and `voice_volume`; the project `pronunciations` map (`{"API": "A P I"}`) is applied before TTS.
 
 **Layout checks.** `demo_preview_frame` reports `layout:` notes for slide scenes: text overflowing its box, overlapping cards, text under 15 px on the 1920 stage, and text leaving the frame.
 
@@ -386,6 +388,27 @@ Executive-style slides on a 1920-wide stage (scaled to the output), sharing one 
 | `demo_verify_render` | `project_id`, `mp4_path?`, `transcribe?`, `whisper_model?` | Checks length against the timeline, black frames, and narration lines that came out silent; with `transcribe=true` (the `verify` extra, faster-whisper) also compares each line with what is heard. |
 
 Every render writes `<name>.timeline.json` next to the MP4: each scene's start, length, and narration lines with absolute times. `demo_render_project(draft=true)` renders a quick 960-wide, 15 fps check copy (`...-draft.mp4`) and keeps the synthesized narration for the full render. Background music is ducked under the voice with a sidechain compressor, and loudness is normalised once on the final mix.
+
+---
+
+## 🔌 Plugin API
+
+Third-party packages can extend Demo Studio via the `demo_studio_mcp.plugins` entry-point group without modifying core files. Declare `[project.entry-points."demo_studio_mcp.plugins"]` in your plugin's `pyproject.toml` pointing to `my_plugin:register`:
+
+```python
+from pathlib import Path
+
+def register(ctx) -> None:
+    ctx.add_theme_dir(Path(__file__).parent / "themes")
+    ctx.add_recipes({"my_recipe": {"title": "My Video", "scenes": [{"type": "title", "title": "Hi"}]}})
+    ctx.add_music_bed("upbeat", lambda seconds, cache_dir: build_wav(seconds, cache_dir))
+
+    @ctx.mcp.tool()
+    def my_custom_tool(project_id: str) -> str:
+        return f"Loaded {ctx.store.load(project_id).name}"
+```
+
+`ctx` exposes `mcp`, `store`, `jobs`, `add_theme_dir(path)`, `add_recipes(dict)`, and `add_music_bed(name, builder)`. Name clashes with built-in themes, recipes, or music beds are rejected; plugins that fail to load log one line to `stderr` while the server starts normally.
 
 ---
 
@@ -453,7 +476,7 @@ uv run ruff check .
 uv run python -m unittest discover -s tests -v
 ```
 
-The test suite (**165 tests**) covers the theme engine (presets, generated and custom themes, contrast, every backdrop style, flow styles and directions, title layouts, theme previews), models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, and enterprise TLS/browser fallback.
+The test suite (**168 tests**) covers the theme engine (presets, generated and custom themes, contrast, every backdrop style, flow styles and directions, title layouts, theme previews), models, project store/caching, render job queueing and restart recovery, nested render progress, video clip timing, segment-based zoom regions and original-audio ducking, scene patches and project settings, previews of every scene type, background media, flow layout and readable node subtitles, subtitle punctuation alignment, orphan-free cue splitting & ASS/SRT/VTT round-trips, FFmpeg command builders, stdio JSON-RPC compliance, cancellation & web recording integration, Playwright visual/layout assertions, summary slides, `.pptx` presentation export, the `demo_studio_mcp.plugins` entry-point API, and enterprise TLS/browser fallback.
 
 ---
 

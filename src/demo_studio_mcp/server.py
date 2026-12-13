@@ -36,6 +36,7 @@ from demo_studio_mcp.binaries import (
 from demo_studio_mcp.credential_store import CredentialStore
 from demo_studio_mcp.flow_tools import register_flow_tools
 from demo_studio_mcp.models import ALLOWED_RESOLUTIONS, COLOR_PATTERN, LOGO_SUFFIXES, Settings, transition_name
+from demo_studio_mcp.plugins import load_plugins
 from demo_studio_mcp.project_store import ProjectStore, cache_clip_path, fmt_err, fmt_ok
 from demo_studio_mcp.prompts_resources import register_prompts_resources
 from demo_studio_mcp.recording_tools import register_recording_tools
@@ -86,6 +87,7 @@ register_theme_tools(mcp, _store)
 register_slide_tools(mcp, _store)
 register_review_tools(mcp, _store)
 register_prompts_resources(mcp, _store)
+load_plugins(mcp, _store, _jobs)
 
 from demo_studio_mcp import flow_tools as _flow_tools
 from demo_studio_mcp import recording_tools as _recording_tools

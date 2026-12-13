@@ -11,6 +11,7 @@ files, and each recipe says where screenshots or recordings fit.
 
 from __future__ import annotations
 
+import re
 from typing import Any, get_args
 
 from demo_studio_mcp.models import SLIDE_TYPES, Scene, SceneBase, SlideHeader
@@ -400,6 +401,48 @@ RECIPES: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+BUILTIN_RECIPES: frozenset[str] = frozenset(RECIPES.keys())
+_RECIPE_NAME_RE = __import__("re").compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+def register_recipes(recipes: dict[str, dict[str, Any]]) -> list[str]:
+    """Validate and add plugin recipes to RECIPES in place, refusing name clashes."""
+    if not isinstance(recipes, dict):
+        raise ValueError("add_recipes expects a dict mapping recipe name to recipe specification")
+    staged: list[tuple[str, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for raw_name, spec in recipes.items():
+        key = str(raw_name or "").strip().lower().replace("-", "_")
+        if not key or not _RECIPE_NAME_RE.match(key):
+            raise ValueError(f"invalid recipe name {raw_name!r}")
+        if key in BUILTIN_RECIPES or key in RECIPES or key in seen:
+            raise ValueError(f"recipe {key!r} clashes with an existing recipe")
+        if not isinstance(spec, dict):
+            raise ValueError(f"recipe {key!r} must be a dict")
+        if not spec.get("title") or not isinstance(spec.get("scenes"), list) or not spec["scenes"]:
+            raise ValueError(f"recipe {key!r} requires a non-empty 'title' and 'scenes' list")
+        normalized = {
+            "title": str(spec["title"]),
+            "length": str(spec.get("length") or "60-90 s"),
+            "use": str(spec.get("use") or ""),
+            "settings": dict(spec.get("settings") or {}),
+            "media": str(spec.get("media") or "Renders without extra media; add screenshots or clips as needed."),
+            "scenes": list(spec["scenes"]),
+        }
+        staged.append((key, normalized))
+        seen.add(key)
+    for key, normalized in staged:
+        RECIPES[key] = normalized
+    return [key for key, _ in staged]
+
+
+def unregister_recipes(names: list[str]) -> None:
+    """Remove plugin-registered recipes (for tests)."""
+    for raw_name in names:
+        key = str(raw_name or "").strip().lower().replace("-", "_")
+        if key not in BUILTIN_RECIPES:
+            RECIPES.pop(key, None)
 
 
 def scene_classes() -> dict[str, type]:

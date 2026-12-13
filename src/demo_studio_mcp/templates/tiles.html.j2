@@ -1,22 +1,22 @@
 {% extends "_slide_base.html.j2" %}
-{% block style %}
+{% block style %}{% set z = d.zoom %}
   .tl .bar { opacity: 0; }
   .tl .in { position: absolute; inset: 0; }
-  .tl .tile { position: absolute; left: 52px; width: 110px; height: 110px; }
-  .tl .txt { position: absolute; left: 200px; right: 36px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
-  .tl .t { font-size: 42px; line-height: 1.15; white-space: nowrap; }
-  .tl .x { font-size: 26px; font-weight: 500; line-height: 1.3; color: var(--muted); max-height: 2.6em; overflow: hidden; }
+  .tl .tile { position: absolute; left: {{ 52 * z }}px; width: {{ 110 * z }}px; height: {{ 110 * z }}px; }
+  .tl .txt { position: absolute; left: {{ 200 * z }}px; right: 36px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+  .tl .t { font-size: {{ 42 * z }}px; line-height: 1.15; white-space: nowrap; }
+  .tl .x { font-size: {{ 26 * z }}px; font-weight: 500; line-height: 1.3; color: var(--muted); max-height: 2.6em; overflow: hidden; }
 {% endblock %}
-{% block stage %}
+{% block stage %}{% set z = d.zoom %}
   {% for c in d.tiles %}
   <div class="card tl" id="tl{{ loop.index0 }}" data-name="{{ c.title }}"
        style="left: {{ c.x }}px; top: {{ c.y }}px; width: {{ c.w }}px; height: {{ c.h }}px; --c: {{ c.color }}; opacity: 0">
     <div class="glow"></div>
     <div class="bar"></div>
     <div class="in" id="ti{{ loop.index0 }}">
-      <div class="tile" style="top: {{ (c.h - 110) / 2 }}px"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>
+      <div class="tile" style="top: {{ (c.h - 110 * z) / 2 }}px"><svg class="ic"><use href="#i-{{ c.icon }}"/></svg></div>
       <div class="txt">
-        <div class="t hf fit" data-maxw="{{ c.w - 236 }}">{{ c.title }}</div>
+        <div class="t hf fit" data-maxw="{{ c.w - 200 * z - 36 }}">{{ c.title }}</div>
         {% if c.text %}<div class="x">{{ c.text }}</div>{% endif %}
       </div>
     </div>

@@ -11,13 +11,19 @@ never goes above 600 Hz, so it is generated at 8 kHz and resampled.
 
 from __future__ import annotations
 
+import inspect
 import math
+import re
 from pathlib import Path
+from typing import Callable
 
 from demo_studio_mcp.ffmpeg_composer import require_ffmpeg, run_ffmpeg
 
 BUILTIN_PREFIX = "builtin:"
-BUILTIN_BEDS = ("ambient",)
+CORE_BEDS = ("ambient",)
+BUILTIN_BEDS: list[str] = ["ambient"]
+_PLUGIN_BEDS: dict[str, Callable[..., Path]] = {}
+_BED_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 CHORDS = ((38, 50, 54, 57, 61), (35, 47, 50, 54, 57), (31, 43, 47, 50, 54), (33, 45, 47, 52, 57))
 CHORD_LEN = 4.8
 CHORD_XF = 1.6
@@ -59,16 +65,52 @@ def ambient_expression(cents: float) -> str:
     return f"{BED_GAIN}*(" + "+".join(terms) + ")"
 
 
+def register_music_bed(name: str, builder: Callable[..., Path]) -> str:
+    """Register a custom built-in music bed (`builtin:<name>`), refusing clashes with built-in/existing beds."""
+    key = (name or "").strip().lower()
+    if not key or not _BED_NAME_RE.match(key):
+        raise ValueError(f"invalid music bed name {name!r}; use lowercase letters, digits, hyphens, or underscores")
+    if key in CORE_BEDS or key in _PLUGIN_BEDS or key in BUILTIN_BEDS:
+        raise ValueError(f"music bed {key!r} clashes with an existing built-in music bed")
+    if not callable(builder):
+        raise ValueError(f"music bed builder for {key!r} must be callable")
+    _PLUGIN_BEDS[key] = builder
+    BUILTIN_BEDS.append(key)
+    return key
+
+
+def unregister_music_bed(name: str) -> None:
+    """Remove a plugin-registered music bed (for tests)."""
+    key = (name or "").strip().lower()
+    _PLUGIN_BEDS.pop(key, None)
+    if key in BUILTIN_BEDS and key not in CORE_BEDS:
+        BUILTIN_BEDS.remove(key)
+
+
 def builtin_bed(name: str, seconds: float, cache_dir: Path) -> Path:
     """A cached 48 kHz stereo WAV of the built-in bed, at least `seconds` long."""
+    key = (name or "").strip().lower()
+    if key in _PLUGIN_BEDS:
+        builder = _PLUGIN_BEDS[key]
+        try:
+            sig = inspect.signature(builder)
+            pos = [
+                p for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            if len(pos) >= 3:
+                return builder(key, seconds, cache_dir)
+        except (ValueError, TypeError):
+            pass
+        return builder(seconds, cache_dir)
     length = max(10, math.ceil(seconds / 10) * 10)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / f"{name}-{length}s.wav"
+    target = cache_dir / f"{key}-{length}s.wav"
     if target.is_file() and target.stat().st_size > 0:
         return target
     expr = ambient_expression(-7) + "|" + ambient_expression(7)
-    script = cache_dir / f"{name}.txt"
+    script = cache_dir / f"{key}.txt"
     script.write_text(f"aevalsrc=exprs='{expr}':s={SYNTH_RATE}:d={length},aresample=48000[out]", encoding="utf-8")
     cmd = [require_ffmpeg(), "-y", "-filter_complex_script", str(script), "-map", "[out]", "-c:a", "pcm_s16le", str(target)]
-    run_ffmpeg(cmd, cache_dir / f"{name}.log", max(60, length))
+    run_ffmpeg(cmd, cache_dir / f"{key}.log", max(60, length))
     return target

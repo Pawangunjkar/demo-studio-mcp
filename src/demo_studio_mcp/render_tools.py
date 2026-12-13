@@ -79,7 +79,7 @@ from demo_studio_mcp.subtitles import (
     write_srt,
     write_vtt,
 )
-from demo_studio_mcp.music import builtin_bed, builtin_name
+from demo_studio_mcp.music import BUILTIN_BEDS, BUILTIN_PREFIX, builtin_bed, builtin_name
 from demo_studio_mcp.render_jobs import project_render_lock
 from demo_studio_mcp.narration import (
     anchor_time,
@@ -234,7 +234,8 @@ def register_render_tools(mcp, store: ProjectStore, jobs) -> None:
                     music = store.copy_asset(bg_music_path, project)
                     store.save(project)
             except Exception as exc:
-                return fmt_err(str(exc), 'check bg_music_path (a music file or "builtin:ambient")')
+                avail = ", ".join(BUILTIN_PREFIX + b for b in BUILTIN_BEDS)
+                return fmt_err(str(exc), f"check bg_music_path (a music file or {avail})")
         options = dict(
             voice=voice,
             tts_provider=(tts_provider or "edge"),

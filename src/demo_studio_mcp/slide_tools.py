@@ -190,7 +190,7 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         project_id: Annotated[str, Field(description=_PROJECT)],
         title: Annotated[str, Field(description="First title line, large.")],
         title_line2: Annotated[str | None, Field(description="Second title line, drawn in the theme gradient.")] = None,
-        kicker: Annotated[str | None, Field(description="Small spaced capitals above the title, e.g. 'AMDOCS  ·  COGNITIVE CORE'.")] = None,
+        kicker: Annotated[str | None, Field(description="Small spaced capitals above the title, e.g. 'ACME  ·  CLOUD ENGINE'.")] = None,
         subtitle: Annotated[str | None, Field(description="Light line under the title.")] = None,
         chips: Annotated[str | None, Field(description='JSON list of pills: [{"text": "Billing Care", "color": "primary", "icon": "card", "filled": false, "at": {...}}]. ' + _COLORS)] = None,
         badge: Annotated[str | None, Field(description='JSON pill under the chips, e.g. {"text": "NO CHANGE TO THE CORE", "icon": "lock", "color": "success"}.')] = None,
@@ -215,8 +215,8 @@ def register_slide_tools(mcp, store: ProjectStore) -> None:
         the chips on line 2 (left) or line 1 (center), the footer on the last line.
 
         Example:
-            demo_add_hero_scene(project_id="acme-3f9a1c", title="AI Agents", title_line2="for CES Classic",
-                kicker="AMDOCS  ·  COGNITIVE CORE", background_path="C:/media/aos.mp4", video_start_sec=42, video_end_sec=57,
+            demo_add_hero_scene(project_id="acme-3f9a1c", title="AI Agents", title_line2="for Core Billing",
+                kicker="ACME  ·  CLOUD ENGINE", background_path="C:/media/backdrop.mp4", video_start_sec=42, video_end_sec=57,
                 chips='[{"text": "Billing Care"}, {"text": "Sales"}]', narration_lines='["Our customers are asking for AI.", "Today, we have an answer."]')
         """
         try:

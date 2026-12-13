@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, Field, model_validator
 
-RENDERER_VERSION = "10"
+RENDERER_VERSION = "11"
 
 # Colours older projects stored as "brand"; equal to the theme, so they are dropped on load.
 BRAND_DEFAULTS: dict[str, dict[str, str]] = {
@@ -331,7 +331,7 @@ BadgeCase = Literal["auto", "upper", "as_typed"]
 
 
 def display_badge(text: str | None, case: str = "auto") -> str:
-    """auto uppercases a badge unless a word mixes cases on purpose (for example "aOS" or "iPhone")."""
+    """auto uppercases a badge unless a word mixes cases on purpose (for example "cloudOS" or "iPhone")."""
     value = (text or "").strip()
     if case == "as_typed":
         return value

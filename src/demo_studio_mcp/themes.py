@@ -251,10 +251,10 @@ BUILTIN: dict[str, ThemeSpec] = {
                 "Phosphor green with scan stripes.", ["developer", "animated"],
                 font_family="mono", backdrop={"style": "stripes", "animated": True, "intensity": 0.4},
                 node={"shape": "sharp", "fill": "outline"}, edge={"dash": "dotted", "flow": True}, packet={"shape": "square"}),
-        _preset("amdocs-aos", "Amdocs aOS", "dark",
+        _preset("telecom-ai", "Telecom AI", "dark",
                 {**_p("#07070E", "#12121F", "#F6F7FB", "#A0A4B8", "#EC008C", "#00C2FF", "#12121F", "#2A2A40", "rgba(7, 7, 14, 0.86)"),
                  "secondary": "#8040FF", "success": "#2ECC71", "warning": "#FDB515", "danger": "#F2665F"},
-                "Near-black with drifting magenta and violet orbs, glass cards, Century Gothic titles.", ["brand", "animated", "premium"],
+                "Near-black with drifting magenta and violet orbs, glass cards, geometric titles.", ["brand", "animated", "premium"],
                 font_family="'Segoe UI', 'Segoe UI Variable Text', Arial, sans-serif",
                 heading_font="'Century Gothic', Futura, 'Segoe UI', sans-serif", corner_radius=22, title_layout="left",
                 backdrop={"style": "orbs", "animated": True, "intensity": 0.6, "colors": ["#EC008C", "#8040FF", "#F2665F"],
@@ -475,9 +475,43 @@ def themes_dir() -> Path:
     return folder
 
 
+_PLUGIN_THEME_DIRS: list[Path] = []
+_THEME_ALIASES: dict[str, str] = {"amdocs-aos": "telecom-ai"}
+
+
 def _library_dirs() -> list[Path]:
     extra = [Path(part).expanduser() for part in os.environ.get("DEMO_STUDIO_THEMES_DIR", "").split(os.pathsep) if part.strip()]
-    return [themes_dir()] + [folder for folder in extra if folder.is_dir()]
+    return (
+        [themes_dir()]
+        + [folder for folder in extra if folder.is_dir()]
+        + [folder for folder in _PLUGIN_THEME_DIRS if folder.is_dir()]
+    )
+
+
+def register_theme_dir(path: str | Path) -> Path:
+    """Register a directory of plugin JSON themes, refusing built-in or alias name clashes."""
+    folder = Path(path).expanduser().resolve()
+    if not folder.is_dir():
+        raise ValueError(f"theme directory does not exist: {folder}")
+    existing_custom = set(custom_themes())
+    for json_path in sorted(folder.glob("*.json")):
+        stem = json_path.stem
+        if stem in BUILTIN or stem in _THEME_ALIASES or stem.startswith(("gen-", "mood-")):
+            raise ValueError(f"plugin theme {stem!r} clashes with a built-in or reserved theme name")
+        if stem in existing_custom and folder not in _PLUGIN_THEME_DIRS:
+            raise ValueError(f"plugin theme {stem!r} clashes with an existing custom/plugin theme")
+    if folder not in _PLUGIN_THEME_DIRS:
+        _PLUGIN_THEME_DIRS.append(folder)
+    _CUSTOM_CACHE.clear()
+    return folder
+
+
+def unregister_theme_dir(path: str | Path) -> None:
+    """Remove a plugin theme directory (for tests)."""
+    folder = Path(path).expanduser().resolve()
+    while folder in _PLUGIN_THEME_DIRS:
+        _PLUGIN_THEME_DIRS.remove(folder)
+    _CUSTOM_CACHE.clear()
 
 
 _CUSTOM_CACHE: dict[str, tuple[int, ThemeSpec]] = {}
@@ -513,7 +547,7 @@ def custom_theme_path(name: str) -> Path:
 def check_new_name(name: str) -> None:
     if not re.match(THEME_NAME_PATTERN, name or ""):
         raise ValueError("theme name must be lowercase letters, digits, and hyphens (for example acme-dark)")
-    if name in BUILTIN:
+    if name in BUILTIN or name in _THEME_ALIASES:
         raise ValueError(f"{name} is a built-in theme; pick another name or pass extends=\"{name}\"")
     if _GEN.match(name) or _MOOD.match(name) or name.startswith(("gen-", "mood-")):
         raise ValueError("names starting with gen- or mood- are reserved for generated themes")
@@ -533,12 +567,13 @@ def save_theme(spec: ThemeSpec, overwrite: bool = False) -> Path:
 
 
 def resolve_theme(name: str) -> ThemeSpec:
+    resolved_name = _THEME_ALIASES.get(name, name)
     custom = custom_themes()
-    if name in custom:
-        return custom[name]
-    if name in BUILTIN:
-        return BUILTIN[name]
-    generated = _generated(name or "")
+    if resolved_name in custom:
+        return custom[resolved_name]
+    if resolved_name in BUILTIN:
+        return BUILTIN[resolved_name]
+    generated = _generated(resolved_name or "")
     if generated is not None:
         return generated
     choices = list(custom) + list(BUILTIN)

@@ -68,3 +68,9 @@ Translations relied on, from the v2 migration guide and the installed package:
 - Burned subtitles default to off. A demo is the moving diagram, not a paragraph of narration. The SRT sidecar is always written. When burning is requested, captions are an ASS file with `PlayResX`/`PlayResY` set to the project size, because libass otherwise treats SRT font sizes as if the frame were 288 pixels tall.
 - edge-tts word events omit punctuation. `align_words_to_script` copies the script tokens, including periods, onto those times before cues are built.
 - The flow camera is `translate(tx, ty) scale(z)` with origin 0, 0, applied in `seekTo`. GSAP's `transformOrigin` on an SVG group is relative to the group box, which pushed the focused node off center.
+
+## Plugin hook (v1.2.0)
+
+- `plugins.py` exposes only `mcp`, `store`, `jobs`, `add_theme_dir(path)`, `add_recipes(dict)`, and `add_music_bed(name, builder)` via `PluginContext.__slots__`, keeping `_credentials` and internal helpers private.
+- Plugin errors are written directly via `sys.stderr.write(...)` (one line) rather than `print(..., file=sys.stderr)` to comply with `ruff` `T20` without widening ignores.
+- A legacy built-in theme was renamed to `telecom-ai` and kept only in `_THEME_ALIASES` inside `themes.py` (resolved by `resolve_theme`, omitted from `catalog()` and `demo_list_themes`).

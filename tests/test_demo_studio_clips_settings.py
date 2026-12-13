@@ -99,11 +99,11 @@ class PureLogicTests(unittest.TestCase):
             )
 
     def test_badge_case(self):
-        self.assertEqual(display_badge("aOS"), "aOS")
+        self.assertEqual(display_badge("cloudOS"), "cloudOS")
         self.assertEqual(display_badge("iPhone demo"), "iPhone demo")
         self.assertEqual(display_badge("intro"), "INTRO")
         self.assertEqual(display_badge("Next Steps"), "NEXT STEPS")
-        self.assertEqual(display_badge("aOS", "upper"), "AOS")
+        self.assertEqual(display_badge("cloudOS", "upper"), "CLOUDOS")
         self.assertEqual(display_badge("intro", "as_typed"), "intro")
 
     def test_clip_audio_mix_ducks_original_under_narration(self):
@@ -121,14 +121,14 @@ class PureLogicTests(unittest.TestCase):
     def test_title_html_marks_static_frames_and_keeps_badge_case(self):
         created = server.demo_create_project(name="Badge", fps=24, resolution="1280x720")
         project_id = _json_block(created)["project_id"]
-        added = server.demo_add_title_scene(project_id=project_id, title="Hello", badge_text="aOS")
+        added = server.demo_add_title_scene(project_id=project_id, title="Hello", badge_text="cloudOS")
         self.assertTrue(added.startswith("✅"), added)
         project = server._store.load(project_id)
         scene = project.scenes[0]
         folder = Path(project.folder) / "scenes" / scene.scene_id
         html = render_tools.render_title_html(project, scene, 3.0, folder).read_text(encoding="utf-8")
         self.assertIn("window.__staticFrom", html)
-        self.assertIn(">aOS<", html)
+        self.assertIn(">cloudOS<", html)
         self.assertNotIn("text-transform: uppercase", html)
 
 

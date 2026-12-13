@@ -24,7 +24,7 @@ from demo_studio_mcp.themes import resolve_theme
 _PROJECT = "Project id returned by demo_create_project or demo_list_projects."
 _READ = ToolAnnotations(read_only_hint=True)
 _DESTROY = ToolAnnotations(destructive_hint=True)
-_BADGE_CASE = "auto keeps deliberate mixed case such as aOS and uppercases the rest; upper; or as_typed."
+_BADGE_CASE = "auto keeps deliberate mixed case such as cloudOS and uppercases the rest; upper; or as_typed."
 _BACKGROUND = "Optional image (PNG, JPG, WebP) or video (MP4, MOV, WebM, MKV) behind the scene. It is copied into the project."
 _DIM = "How strongly the theme background colour covers the background media, 0 to 0.95."
 _THEME_OVERRIDE = (
@@ -319,7 +319,7 @@ def register_scene_tools(mcp, store: ProjectStore) -> None:
 
         Examples:
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_flow", patch='{"flow_spec": {"camera_mode": "static"}}')
-            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_title", patch='{"badge_text": "aOS", "background_path": "C:/media/loop.mp4"}')
+            demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_title", patch='{"badge_text": "cloudOS", "background_path": "C:/media/loop.mp4"}')
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_title", patch='{"theme_override": "royal", "layout": "split", "backdrop": {"style": "bokeh", "animated": true}}')
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_flow", patch='{"flow_spec": {"layout": "radial", "style": {"edge": {"curve": "elbow", "arrow": true}}}}')
             demo_update_scene(project_id="acme-api-3f9a1c", scene_id="scn_clip", patch='{"speed_mode": "fit", "zoom_regions": [{"start_sec": 2, "end_sec": 6, "x": 0, "y": 0, "w": 960, "h": 540}]}')

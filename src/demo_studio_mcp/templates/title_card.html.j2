@@ -43,10 +43,10 @@
     {% if subtitle %}<p>{{ subtitle }}</p>{% endif %}
     <div class="bar"></div>
   </div></div>
-  <script src="gsap.min.js"></script>
+  <script src="tween_timeline.js"></script>
   <script>
     const DURATION = {{ duration }};
-    const master = gsap.timeline({paused: true});
+    const master = demoTimeline();
     {% if title_layout == "split" %}
     master.from(".panel", {xPercent: -100, duration: 0.7, ease: "power3.out"}, 0);
     master.from(".card", {opacity: 0, x: 40, duration: 0.7, ease: "power2.out"}, 0.25);

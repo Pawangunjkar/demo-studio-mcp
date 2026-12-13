@@ -459,7 +459,7 @@ def _write_html(folder: Path, html: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "frame.html"
     target.write_text(html, encoding="utf-8")
-    shutil.copyfile(TEMPLATES / "vendor" / "gsap.min.js", folder / "gsap.min.js")
+    shutil.copyfile(TEMPLATES / "tween_timeline.js", folder / "tween_timeline.js")
     return target
 
 

@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-12
+
+### Added
+
+- **Plugin system (`plugins.py`):** Loads `demo_studio_mcp.plugins` entry points after tool registration and passes a restricted `PluginContext` (`mcp`, `store`, `jobs`, `add_theme_dir`, `add_recipes`, `add_music_bed`). Refuses built-in name clashes and isolates plugin load failures with a single stderr diagnostic line.
+
+### Changed
+
+- Replaced the bundled GSAP library with a small built-in timeline (`tween_timeline.js`), so the package contains only MIT code. Frames match the old ones to within two pixels; the renderer version is bumped, so cached clips re-render.
+- Portrait and square videos use larger text for hero cards, slide headers, and one-column tiles, so they stay readable on a phone.
+- Renamed a legacy slide preset to `telecom-ai` with a neutral label/description (keeping its previous identifier working as a hidden alias in `resolve_theme()`).
+- Updated README tool/test counts and `uvx --from git+https://github.com/Pawangunjkar/demo-studio-mcp` install instructions.
+
 ## [Unreleased]
 
 ### Fixed
@@ -25,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Video clip scenes last as long as the clip.** A clip without narration was cut to `min_scene_duration_sec` (2 s); the length is now clip length ÷ speed, or the narration length if longer, with the last frame held. Web recordings get the same rule.
 - **`mute_original_audio=false` keeps narration.** The narrated audio used to be dropped and the clip length could disagree with the crossfade offsets; the original sound now runs for the whole scene with narration mixed over it (ducked with a sidechain compressor), and every clip is cut to its exact planned length.
 - **Render progress never goes backwards.** Frame progress is nested inside each scene's share of the bar instead of jumping to a fixed 30–70% range.
-- Title badges are no longer always uppercased (`aOS` became `AOS`), in video and in `.pptx` export.
+- Title badges are no longer always uppercased (`cloudOS` became `CLOUDOS`), in video and in `.pptx` export.
 - The render cache key now includes scene padding and minimum scene length, so changing them re-renders affected scenes.
 - Custom fonts were rendered as Times: HTML autoescaping turned quotes in `font-family` into `&#39;` inside `<style>`. Fonts are now validated and passed unescaped.
 - Background images and animated backdrops are no longer hidden behind an opaque `body` background.
@@ -37,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Slide templates** for executive videos, on a shared kit (glass cards with glow, pills, icon tiles, gradient text, glow dots, speech bubbles, app window) and a header with chapter chip and kicker: `demo_add_hero_scene` (opening/closing card over a stretched video range), `demo_add_demo_split_scene` (cropped screen-recording segments in an app window beside key-message cards; the window shows the live video through the page), `demo_add_story_scene` (cards, request/response lanes, packets and counted bursts, thinking dots, bubbles, banner), `demo_add_timeline_scene` (TODAY marker, status pills, pulsing milestones), `demo_add_process_kpi_scene` (process arrows and count-up KPI tiles), `demo_add_multi_clip_scene` (several cropped pieces as one scene), and `demo_add_scene` (any type from JSON). Slides export to `.pptx` as full-bleed images.
 - **Per-sentence narration clock.** `narration_mode="lines"` (or `narration_lines` on a scene) synthesizes each sentence separately, trims its silence, caches it by voice/prosody/text under `audio/lines/`, and places it at lead + previous lines + gap. Anchors `{"sentence", "frac", "offset_sec"}` / `{"time_sec"}` time every slide animation. Scenes take `lead_sec`, `gap_sec`, `tail_sec`, `voice_rate`, `voice_pitch`, `voice_volume`; the project has a `pronunciations` map applied before TTS.
 - `demo_update_project_settings`: `narration_mode`, `line_gap_sec`, `pronunciations`, `voice_rate`, `voice_pitch`, `voice_volume`, `kicker`.
-- **Six slide theme presets**: `amdocs-aos`, `executive-light`, `telco-blue`, `neon-dark`, `minimal-mono`, `corporate-gradient`, with secondary/success/warning/danger colours, gradients, card style, and status colours. `demo_set_project_theme` loads a brand theme JSON file, saves it, and applies it in one call.
+- **Six slide theme presets**: `telecom-ai`, `executive-light`, `telco-blue`, `neon-dark`, `minimal-mono`, `corporate-gradient`, with secondary/success/warning/danger colours, gradients, card style, and status colours. `demo_set_project_theme` loads a brand theme JSON file, saves it, and applies it in one call.
 - **Storyboard tools:** `demo_duplicate_scene`, `insert_at` on every add tool, `demo_export_storyboard` / `demo_import_storyboard` (JSON, or YAML with the `yaml` extra; validated before saving; replace needs `confirm=true`).
 - **Review tools:** every render writes `<name>.timeline.json` (scene and narration line times); `demo_contact_sheet` tiles labelled frames into one PNG; `demo_verify_render` checks length, black frames, and silent narration lines, and with the `verify` extra compares each line with a faster-whisper transcript.
 - `demo_render_project(draft=true)`: half-resolution, 15 fps check render (`...-draft.mp4`); synthesized narration is kept for the full render.
