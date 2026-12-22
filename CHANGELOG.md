@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The hidden alias for the old name of the `telecom-ai` theme. Projects that still use the old name should set `telecom-ai`.
+
 ### Fixed
 
 - `demo_render_project` no longer forces `fade` when `transition_type` is not passed; the project's transition setting is used.

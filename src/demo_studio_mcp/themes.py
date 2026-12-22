@@ -476,7 +476,7 @@ def themes_dir() -> Path:
 
 
 _PLUGIN_THEME_DIRS: list[Path] = []
-_THEME_ALIASES: dict[str, str] = {"amdocs-aos": "telecom-ai"}
+_THEME_ALIASES: dict[str, str] = {}
 
 
 def _library_dirs() -> list[Path]:

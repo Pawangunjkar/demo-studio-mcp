@@ -180,14 +180,9 @@ class PluginHookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ctx.add_theme_dir(clash_dir)
 
-    def test_telecom_ai_replaces_legacy_name_with_hidden_alias(self) -> None:
-        listed = server.demo_list_themes()
-        self.assertIn("telecom-ai", listed)
-        self.assertNotIn("Amdocs", listed)
-        # Hidden alias still resolves existing projects
-        legacy = "-".join(("amdocs", "aos"))
-        self.assertNotIn(legacy, listed)
-        self.assertEqual(resolve_theme(legacy).name, "telecom-ai")
+    def test_telecom_ai_theme_is_listed(self) -> None:
+        self.assertIn("telecom-ai", server.demo_list_themes())
+        self.assertEqual(resolve_theme("telecom-ai").name, "telecom-ai")
 
 
 if __name__ == "__main__":
